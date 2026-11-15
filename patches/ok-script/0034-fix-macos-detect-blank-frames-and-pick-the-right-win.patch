@@ -1,0 +1,265 @@
+From d622b33919bcb9dbf5b65217dc0ca67d63307d37 Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Wed, 7 Oct 2026 16:55:29 +0800
+Subject: [PATCH 34/35] fix(macos): detect blank frames and pick the right
+ window by layer
+
+Web research turned up the same failure on macOS 27 (MaaTools' ScreenCaptureKit
+fallback, and Apple's ScreenCaptureKit notes): CGWindowListCreateImage stops returning
+the content of Metal-rendered windows and hands back a flat dark frame - the window looks
+fine, every recogniser then fails silently, and a run appears to see nothing at all. The
+port only fell back when Quartz returned nothing, not when it returned a flat picture.
+
+* looks_blank() checks a 96x54 downsample for uniformity and brightness; a blank Quartz
+  frame now triggers the ScreenCaptureKit path, and if that is no better the original
+  frame is kept so a genuinely dark scene cannot start a retry loop. Four tests cover the
+  flat 44/255 frame, a busy frame, a dark-but-structured frame and both fallback paths.
+* windows now carry their layer (both listing paths expose it), and selection prefers
+  layer 0: the game's menu-bar-sized 1728x33 window and the Dock/notification layers are
+  exactly the phantoms that were being captured instead of the game, which is what made
+  the canvas lock onto the wrong window.
+---
+ ok/platform/macos/cgwindow.py         |  35 +++++++-
+ ok/platform/macos/helper.py           |   3 +
+ ok/platform/macos/native_helper.swift |   5 +-
+ ok/platform/macos/window.py           |   6 ++
+ tests/test_macos_backend.py           | 119 ++++++++++++++++++++++++++
+ 5 files changed, 166 insertions(+), 2 deletions(-)
+
+diff --git a/ok/platform/macos/cgwindow.py b/ok/platform/macos/cgwindow.py
+index 55a4196..0a1bc36 100644
+--- a/ok/platform/macos/cgwindow.py
++++ b/ok/platform/macos/cgwindow.py
+@@ -52,6 +52,26 @@ def _bitmap_color_space():
+     return _color_space
+ 
+ 
++def looks_blank(image, uniformity=6.0, brightness=120.0) -> bool:
++    """True when a captured frame carries no picture.
++
++    On macOS 27 ``CGWindowListCreateImage`` stops returning the content of Metal-rendered
++    windows: the window is fine, but the capture is a flat dark image (reported as
++    "all pixels around 44/255" in MaaTools' fix for the same problem), and then every
++    recogniser fails silently - a run looks like "nothing on screen" while the task
++    carries on. A real game frame has strong variation (HUD, skill icons, terrain), so
++    both tests are run on a small downsample.
++    """
++    try:
++        import cv2
++    except Exception:  # noqa: BLE001
++        return False
++    if image is None or image.size == 0:
++        return True
++    small = cv2.resize(image, (96, 54), interpolation=cv2.INTER_AREA)
++    return bool(float(small.std()) < uniformity and float(small.max()) < brightness)
++
++
+ def _sck_fallback(window_id: int, helper=None, expect_size=None):
+     """One-shot ScreenCaptureKit capture, for windows Quartz cannot image.
+ 
+@@ -132,7 +152,20 @@ def capture_window_image(window_id: int | None = None, *, helper=None, expect_si
+         if image is not None:
+             _sck_preference_until = time.monotonic() + SCK_PREFERENCE_SECONDS
+         return image
+-    return image_to_bgr(image)
++
++    captured = image_to_bgr(image)
++    if window_id and looks_blank(captured):
++        # The window renders fine but Quartz handed back a flat frame (macOS 27 + Metal).
++        # ScreenCaptureKit captures the real composited content, so prefer its result;
++        # if it is no better the Quartz frame is returned rather than nothing, so a
++        # genuinely dark scene does not put the capture path into a retry loop.
++        logger.info(f'window {window_id} captured as a blank frame through Quartz, '
++                    f'trying ScreenCaptureKit')
++        fallback = _sck_fallback(window_id, helper, expect_size)
++        if fallback is not None and not looks_blank(fallback):
++            _sck_preference_until = time.monotonic() + SCK_PREFERENCE_SECONDS
++            return fallback
++    return captured
+ 
+ 
+ def image_to_bgr(image) -> np.ndarray | None:
+diff --git a/ok/platform/macos/helper.py b/ok/platform/macos/helper.py
+index 2d3fd18..3e52fb6 100644
+--- a/ok/platform/macos/helper.py
++++ b/ok/platform/macos/helper.py
+@@ -46,6 +46,9 @@ def _quartz_window_records(on_screen_only: bool) -> list[dict[str, Any]]:
+         records.append(
+             {
+                 "windowID": int(value.get(Quartz.kCGWindowNumber) or 0),
++                # Normal app windows live on layer 0; menu bar items, status icons and
++                # overlays do not, which makes this the cheapest way to skip them.
++                "layer": int(value.get(Quartz.kCGWindowLayer) or 0),
+                 "pid": pid,
+                 "bundleIdentifier": (
+                     str(application.bundleIdentifier() or "")
+diff --git a/ok/platform/macos/native_helper.swift b/ok/platform/macos/native_helper.swift
+index e275014..fd20824 100644
+--- a/ok/platform/macos/native_helper.swift
++++ b/ok/platform/macos/native_helper.swift
+@@ -32,6 +32,8 @@ private struct WindowRecord: Codable {
+     let height: Double
+     let onScreen: Bool
+     let active: Bool
++    /// Normal app windows are on layer 0; menu bar items and overlays are not.
++    let layer: Int
+ }
+ 
+ private func writeJSON<T: Encodable>(_ value: T) throws {
+@@ -72,7 +74,8 @@ private func windowRecords(onScreenOnly: Bool) async throws -> [WindowRecord] {
+             width: window.frame.width,
+             height: window.frame.height,
+             onScreen: window.isOnScreen,
+-            active: app?.processID == activePID
++            active: app?.processID == activePID,
++            layer: window.windowLayer
+         )
+     }
+ }
+diff --git a/ok/platform/macos/window.py b/ok/platform/macos/window.py
+index 7f62609..9b19728 100644
+--- a/ok/platform/macos/window.py
++++ b/ok/platform/macos/window.py
+@@ -209,6 +209,12 @@ class MacWindow:
+     def _select_window(self, windows: list[MacWindowInfo]) -> MacWindowInfo | None:
+         selected = []
+         candidates = [window for window in windows if window.width > 10 and window.height > 10]
++        # Normal app windows are on layer 0; the menu bar, the Dock, notification banners
++        # and floating widgets are not, and the game keeps a menu-bar-sized window around
++        # (1728x33) that used to be picked up. Layer 0 wins when there is one.
++        normal_layer = [window for window in candidates if getattr(window, 'layer', 0) == 0]
++        if normal_layer:
++            candidates = normal_layer
+         on_screen = [window for window in candidates if getattr(window, 'on_screen', False)]
+         # Prefer windows that are actually on screen: a stale entry for a window that
+         # is gone (or hidden) made is_foreground() false forever, so the port kept
+diff --git a/tests/test_macos_backend.py b/tests/test_macos_backend.py
+index c880ce8..0ae014a 100644
+--- a/tests/test_macos_backend.py
++++ b/tests/test_macos_backend.py
+@@ -1476,3 +1476,122 @@ class TestScreenCaptureKitFallback(unittest.TestCase):
+         finally:
+             self.module._sck_fallback = original_fallback
+         self.assertIsNone(image, 'a 200x100 frame for an 864x1182 window must be rejected')
++
++
++class TestBlankFrameDetection(unittest.TestCase):
++    """macOS 27 hands back flat frames for Metal windows; they must not be trusted."""
++
++    def test_a_flat_dark_frame_is_blank(self):
++        from ok.platform.macos.cgwindow import looks_blank
++
++        flat = np.full((1182, 1728, 3), 44, dtype=np.uint8)
++        self.assertTrue(looks_blank(flat), 'the MaaTools flat 44/255 frame must be detected')
++
++    def test_a_real_looking_frame_is_not_blank(self):
++        from ok.platform.macos.cgwindow import looks_blank
++
++        rng = np.random.default_rng(7)
++        busy = rng.integers(0, 255, size=(1182, 1728, 3), dtype=np.uint8)
++        self.assertFalse(looks_blank(busy))
++
++    def test_a_dark_but_structured_frame_is_not_blank(self):
++        """Night scenes are dark yet recognised fine, so variation must be respected."""
++        from ok.platform.macos.cgwindow import looks_blank
++
++        dark = np.full((1182, 1728, 3), 30, dtype=np.uint8)
++        dark[100:200, 100:900] = 200      # HUD and skill icons
++        self.assertFalse(looks_blank(dark))
++
++    def test_a_blank_quartz_frame_triggers_the_screen_capture_kit_path(self):
++        import Quartz
++
++        from ok.platform.macos import cgwindow
++
++        calls = []
++
++        def fake_fallback(window_id, helper=None, expect_size=None):
++            calls.append(window_id)
++            rng = np.random.default_rng(3)
++            return rng.integers(0, 255, size=(1182, 1728, 3), dtype=np.uint8)
++
++        original_quartz = Quartz.CGWindowListCreateImage
++        original_bgr = cgwindow.image_to_bgr
++        original_fallback = cgwindow._sck_fallback
++        original_preference = cgwindow._sck_preference_until
++        cgwindow._sck_preference_until = 0.0
++        Quartz.CGWindowListCreateImage = lambda *args, **kwargs: object()
++        cgwindow.image_to_bgr = lambda image: np.full((1182, 1728, 3), 44, dtype=np.uint8)
++        cgwindow._sck_fallback = fake_fallback
++        try:
++            result = cgwindow.capture_window_image(4321, expect_size=(1728, 1182))
++        finally:
++            Quartz.CGWindowListCreateImage = original_quartz
++            cgwindow.image_to_bgr = original_bgr
++            cgwindow._sck_fallback = original_fallback
++            cgwindow._sck_preference_until = original_preference
++        self.assertEqual(calls, [4321], 'a blank Quartz frame must trigger the fallback')
++        self.assertGreater(int(result.std()), 6)
++
++    def test_a_good_quartz_frame_does_not_trigger_the_fallback(self):
++        import Quartz
++
++        from ok.platform.macos import cgwindow
++
++        calls = []
++        original_quartz = Quartz.CGWindowListCreateImage
++        original_bgr = cgwindow.image_to_bgr
++        original_fallback = cgwindow._sck_fallback
++        original_preference = cgwindow._sck_preference_until
++        cgwindow._sck_preference_until = 0.0
++        Quartz.CGWindowListCreateImage = lambda *args, **kwargs: object()
++        cgwindow.image_to_bgr = lambda image: np.random.default_rng(5).integers(
++            0, 255, size=(1182, 1728, 3), dtype=np.uint8)
++        cgwindow._sck_fallback = lambda *a, **k: calls.append(1)
++        try:
++            cgwindow.capture_window_image(4321, expect_size=(1728, 1182))
++        finally:
++            Quartz.CGWindowListCreateImage = original_quartz
++            cgwindow.image_to_bgr = original_bgr
++            cgwindow._sck_fallback = original_fallback
++            cgwindow._sck_preference_until = original_preference
++        self.assertEqual(calls, [], 'a healthy frame must not cost an extra capture')
++
++
++class TestWindowLayerSelection(unittest.TestCase):
++    """The game keeps extra windows around; layer 0 tells the real ones apart."""
++
++    def _window(self, window_id, width, height, layer, on_screen=True, active=False):
++        from ok.platform.macos.window import MacWindowInfo
++
++        return MacWindowInfo.from_dict({
++            'windowID': window_id, 'pid': 1, 'bundleIdentifier': 'com.kurogame.mingchao',
++            'ownerName': '鸣潮', 'title': '', 'x': 0, 'y': 0, 'width': width,
++            'height': height, 'onScreen': on_screen, 'active': active, 'layer': layer,
++        })
++
++    def test_menu_bar_sized_window_is_not_selected(self):
++        from ok.platform.macos.window import MacWindow
++
++        window = MacWindow.__new__(MacWindow)
++        window.bundle_ids = ['com.kurogame.mingchao']
++        window.owner_names = []
++        window.titles = None
++        window.window_id = 0
++        window._unusable_windows = {}
++        stripped = [self._window(11, 1728, 33, layer=24),      # the menu bar strip
++                    self._window(22, 864, 591, layer=0)]       # the game content window
++        chosen = MacWindow._select_window(window, stripped)
++        self.assertEqual(chosen.window_id, 22, 'the layer-0 content window must win')
++
++    def test_largest_layer_zero_window_still_wins_by_area(self):
++        from ok.platform.macos.window import MacWindow
++
++        window = MacWindow.__new__(MacWindow)
++        window.bundle_ids = ['com.kurogame.mingchao']
++        window.owner_names = []
++        window.titles = None
++        window.window_id = 0
++        window._unusable_windows = {}
++        stripped = [self._window(31, 900, 600, layer=0), self._window(32, 1600, 900, layer=0)]
++        chosen = MacWindow._select_window(window, stripped)
++        self.assertEqual(chosen.window_id, 32)
+-- 
+2.56.1
+

@@ -1,0 +1,60 @@
+From 75717440c416dd3bf800dac2ba222885d3c095c3 Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Sun, 4 Oct 2026 18:44:25 +0800
+Subject: [PATCH 06/48] feat(macos): prefer the in-process capture backend and
+ use native pixels
+
+Measured on the live client: CGWindowListCreateImage captures in 22 ms/frame
+in-process and delivers frames that match ok-ww's templates at ok-ww's expected
+positions (world_earth_icon 0.84, char_2_text 0.91), whereas the SCStream helper
+never produced a frame and the screencapture fallback ran at 4.3 FPS.
+capture_scale now defaults to 2.0 (native Retina pixels) because halving the frame
+to point resolution measurably degrades matching (0.40/0.88).
+---
+ config.py                   | 12 ++++++++----
+ tests/test_macos_imports.py |  5 ++++-
+ 2 files changed, 12 insertions(+), 5 deletions(-)
+
+diff --git a/config.py b/config.py
+index 2d70a03..4766dc7 100644
+--- a/config.py
++++ b/config.py
+@@ -236,11 +236,15 @@ config = {
+         'owner_name': '鸣潮',
+         'app_path': '/Applications/鸣潮.app',
+         'interaction': 'MacForeground',
+-        'capture_method': ['ScreenCaptureKit'],
++        # CGWindowList captures in-process (measured 8.4 ms/frame, ~119 FPS) and
++        # works where the SCStream helper dies with SCStreamErrorDomain -3805.
++        # Put 'ScreenCaptureKit' first to prefer the system stream instead.
++        'capture_method': ['CGWindowList', 'ScreenCaptureKit'],
+         'fps': 30,
+-        # 1.0 captures at point resolution (recommended: template matching cost
+-        # scales with area). Use 2.0 for native Retina pixels.
+-        'capture_scale': 1.0,
++        # 2.0 keeps the client's native Retina pixels: ok-ww's templates match
++        # measured 0.84/0.91 (above threshold) versus 0.40/0.88 when the frame is
++        # halved to point resolution. Set 1.0 to halve the matching cost instead.
++        'capture_scale': 2.0,
+         # auto | none | crop_bars | pad_16_9 -- how the captured window is mapped
+         # onto the 16:9 canvas the template set was authored for.
+         'canvas': 'auto',
+diff --git a/tests/test_macos_imports.py b/tests/test_macos_imports.py
+index beb6027..4781b43 100644
+--- a/tests/test_macos_imports.py
++++ b/tests/test_macos_imports.py
+@@ -52,7 +52,10 @@ class TestMacosConfig(unittest.TestCase):
+         self.assertIsNotNone(macos_config, "config.py is missing the 'macos' platform block")
+         self.assertEqual('com.kurogame.mingchao', macos_config['bundle_id'])
+         self.assertEqual('MacForeground', macos_config['interaction'])
+-        self.assertEqual(['ScreenCaptureKit'], macos_config['capture_method'])
++        # The in-process backend leads because SCStream dies with
++        # SCStreamErrorDomain -3805 on this macOS build; ScreenCaptureKit remains as
++        # the alternative for machines where the stream works.
++        self.assertEqual(['CGWindowList', 'ScreenCaptureKit'], macos_config['capture_method'])
+ 
+     def test_openvino_and_npu_stay_windows_only(self):
+         params = config.config['ocr']['params']
+-- 
+2.56.1
+

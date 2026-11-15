@@ -1,0 +1,31 @@
+From ea4dda530f741a220427562b15fe446b2b0950af Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Sun, 4 Oct 2026 18:55:15 +0800
+Subject: [PATCH 13/35] fix(macos): expose the app path on the macOS device
+
+The Start button and the headless runner need a path to launch: without it
+start_device reports 'Game path does not exist' as soon as the window has not been
+discovered yet, instead of launching the client and waiting for the window.
+---
+ ok/device/DeviceManager.py | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/ok/device/DeviceManager.py b/ok/device/DeviceManager.py
+index 8532466..a26454d 100644
+--- a/ok/device/DeviceManager.py
++++ b/ok/device/DeviceManager.py
+@@ -273,7 +273,10 @@ class DeviceManager:
+                 "hwnd": nick,
+                 "capture": "macos",
+                 "connected": window.exists,
+-                "full_path": None,
++                # Lets the Start button (and the headless runner) launch the client
++                # with `open`, and makes start_device wait for the window instead of
++                # failing while the app is still coming up.
++                "full_path": (self.macos_capture_config or {}).get("app_path"),
+                 "real_hwnd": window.window_id,
+                 "bundle_id": window.bundle_id,
+             }
+-- 
+2.56.1
+

@@ -1,0 +1,252 @@
+From 574c38b18951be0706f73ee989b55d82ac16e1e0 Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Sun, 4 Oct 2026 18:25:19 +0800
+Subject: [PATCH 10/35] fix(macos): size the title-bar crop from the real
+ window geometry
+
+The aspect-ratio plausibility check rejected the true crop on a 16:10.34 display
+(no aspect list contains 1.5456), so a windowed client kept its title bar. The
+title bar is now validated against the 28pt macOS standard scaled by the capture
+ratio, and its height is locked together with the canvas decision so a flat band
+in a later frame cannot move the crop.
+---
+ ok/device/capture_methods/macos.py | 69 +++++++++++++++++-------------
+ ok/feature/FeatureSet.py           |  4 +-
+ tests/test_macos_backend.py        | 41 ++++++++++++++----
+ 3 files changed, 74 insertions(+), 40 deletions(-)
+
+diff --git a/ok/device/capture_methods/macos.py b/ok/device/capture_methods/macos.py
+index f126ae3..cc9d9d4 100644
+--- a/ok/device/capture_methods/macos.py
++++ b/ok/device/capture_methods/macos.py
+@@ -53,6 +53,9 @@ class MacScreenCaptureMethod(BaseCaptureMethod):
+     _MIN_CANVAS_HEIGHT = 180
+     # Bars smaller than this are window chrome / rounding, not letterboxing.
+     _MIN_LETTERBOX_BARS = 4
++    # The macOS title bar is ~28pt; a 2x capture makes it ~56px.
++    _MIN_CHROME_ROWS = 12
++    _MAX_CHROME_ROWS = 64
+ 
+     def __init__(
+         self,
+@@ -107,6 +110,7 @@ class MacScreenCaptureMethod(BaseCaptureMethod):
+         self._content_top_rows = 0
+         self._raw_frame_height = 0
+         self._canvas_candidate_size = (0, 0)
++        self._chrome_rows = 0
+         self._canvas_decision = ""
+         self._canvas_vote = ""
+         self._canvas_vote_streak = 0
+@@ -159,33 +163,20 @@ class MacScreenCaptureMethod(BaseCaptureMethod):
+             chrome = self._detect_top_border(frame)
+             if not chrome:
+                 chrome = self._detect_title_bar(frame)
+-            if chrome and not self._explains_geometry(frame.shape[1], frame.shape[0], chrome):
+-                chrome = 0
+             if chrome:
+                 bars = self._measure_bars(frame[chrome:, :, :])
+                 return chrome, bars
+         return 0, bars
+ 
+-    # Aspect ratios a game viewport realistically uses; the chrome crop must leave
+-    # the frame on one of them (a false positive would leave an odd ratio).
+-    _PLAUSIBLE_ASPECTS = (16 / 9, 16 / 10, 3 / 2, 4 / 3, 21 / 9)
+-
+-    @classmethod
+-    def _closest_aspect_error(cls, width: int, height: int) -> float:
+-        if height <= 0 or width <= 0:
+-            return 1.0
+-        ratio = width / height
+-        return min(abs(ratio - aspect) / aspect for aspect in cls._PLAUSIBLE_ASPECTS)
+-
+-    @classmethod
+-    def _explains_geometry(cls, width: int, height: int, chrome: int) -> bool:
+-        """Only accept a detected chrome strip when it leaves a plausible viewport."""
+-        with_chrome = cls._closest_aspect_error(width, height)
+-        without_chrome = cls._closest_aspect_error(width, height - chrome)
+-        return without_chrome <= 0.02 and without_chrome <= with_chrome
++    def _expected_chrome_rows(self, frame: np.ndarray) -> int:
++        """Pixels a standard 28pt macOS title bar occupies in this capture."""
++        window_points = getattr(self.mac_window, "width", 0) or 0
++        if window_points <= 0:
++            return 0
++        pixels_per_point = frame.shape[1] / window_points
++        return int(round(28 * pixels_per_point))
+ 
+-    @staticmethod
+-    def _detect_title_bar(frame: np.ndarray) -> int:
++    def _detect_title_bar(self, frame: np.ndarray) -> int:
+         """Detect the macOS window title bar, which ScreenCaptureKit includes.
+ 
+         A windowed game client is captured together with its title bar, so the
+@@ -193,19 +184,29 @@ class MacScreenCaptureMethod(BaseCaptureMethod):
+         near-black border the compositor draws over borderless windows, a title
+         bar is a *flat* strip (any colour, depending on the system theme) that
+         borders a detailed game frame, so it is found by the sharp jump in row
+-        contrast rather than by colour.
++        contrast rather than by colour. The candidate must also be about as tall
++        as a real title bar, which keeps a flat sky at the top of a scene out.
+         """
+         height, width = frame.shape[:2]
+         if height < 80 or width < 80:
+             return 0
+-        limit = min(int(height * 0.15), 160)
+-        if limit < 12:
++        expected = self._expected_chrome_rows(frame)
++        if expected <= 0:
++            return 0
++        # A standard title bar is 28pt: accept a small window around that, which
++        # rules out a deep flat band that belongs to the scene itself.
++        min_chrome = max(self._MIN_CHROME_ROWS, expected - 6)
++        max_chrome = min(expected + 8, self._MAX_CHROME_ROWS)
++        if max_chrome <= min_chrome:
++            max_chrome = min_chrome + 1
++        search = min(int(height * 0.15), max_chrome + 4)
++        if search <= min_chrome:
+             return 0
+-        grey = frame[:limit + 1].mean(axis=2)
++        grey = frame[:search + 1].mean(axis=2)
+         row_std = grey.std(axis=1)
+         flat_limit = 8.0
+         content_limit = 14.0
+-        for index in range(8, limit):
++        for index in range(min_chrome, min(search, max_chrome + 1)):
+             if row_std[index] < content_limit:
+                 continue
+             # The strip above must be flat, and the jump must be sharp: a uniform
+@@ -252,10 +253,13 @@ class MacScreenCaptureMethod(BaseCaptureMethod):
+             }
+             return np.ascontiguousarray(frame)
+ 
+-        chrome, bars = self._split_border(frame)
+-        self._observe_canvas(frame, chrome, bars)
++        chrome_candidate, bars = self._split_border(frame)
++        self._observe_canvas(frame, chrome_candidate, bars)
+ 
+         decision = self._canvas_decision or self._canvas_vote or "none"
++        # The chrome height is locked with the decision so a frame that happens to
++        # start with a flat band cannot move the crop around mid-session.
++        chrome = self._chrome_rows
+         crop_x = 0
+         crop_y = chrome
+         crop_bottom = crop_right = 0
+@@ -297,6 +301,10 @@ class MacScreenCaptureMethod(BaseCaptureMethod):
+ 
+     def _observe_canvas(self, frame: np.ndarray, chrome: int, bars: dict) -> None:
+         """Pick and lock the canvas mode; explicit modes apply on the first frame."""
++        if chrome and not self._chrome_rows:
++            # Lock the chrome height as soon as it is found, whatever the mode.
++            self._chrome_rows = chrome
++            logger.info(f"ScreenCaptureKit window chrome rows locked to {chrome}")
+         if self.canvas_mode in ("none", "crop_bars", "pad_16_9"):
+             if self._canvas_decision != self.canvas_mode:
+                 self._canvas_decision = self.canvas_mode
+@@ -310,7 +318,7 @@ class MacScreenCaptureMethod(BaseCaptureMethod):
+             self._canvas_votes_seen += 1
+             return
+ 
+-        content_height = frame.shape[0] - chrome - bars["top"] - bars["bottom"]
++        content_height = frame.shape[0] - self._chrome_rows - bars["top"] - bars["bottom"]
+         content_width = frame.shape[1] - bars["left"] - bars["right"]
+         letterbox = (
+             bars["top"] >= self._MIN_LETTERBOX_BARS
+@@ -339,7 +347,7 @@ class MacScreenCaptureMethod(BaseCaptureMethod):
+             self._canvas_decision = self._canvas_vote
+             logger.info(
+                 "ScreenCaptureKit canvas locked "
+-                f"mode={self._canvas_decision} chrome={chrome} bars={bars} "
++                f"mode={self._canvas_decision} chrome={self._chrome_rows} bars={bars} "
+                 f"frame={frame.shape[1]}x{frame.shape[0]}"
+             )
+         elif self._canvas_votes_seen >= self._CANVAS_MAX_PRIME_FRAMES:
+@@ -348,6 +356,7 @@ class MacScreenCaptureMethod(BaseCaptureMethod):
+ 
+     def _reset_canvas(self, raw_width: int, raw_height: int) -> None:
+         self._canvas_candidate_size = (raw_width, raw_height)
++        self._chrome_rows = 0
+         self._content_top_rows = 0
+         self._canvas_decision = ""
+         self._canvas_vote = ""
+diff --git a/ok/feature/FeatureSet.py b/ok/feature/FeatureSet.py
+index 7709c8f..db8f9c8 100644
+--- a/ok/feature/FeatureSet.py
++++ b/ok/feature/FeatureSet.py
+@@ -532,7 +532,9 @@ def read_from_json(coco_json, width=-1, height=-1, hcenter_features=None, vcente
+                 scale = 1
+ 
+             logger.debug(
+-                f"loaded {category_name} resized width {width} / original_width:{original_width},scale_x:{width / original_width}")
++                f"loaded {category_name} viewport {width}x{height} "
++                f"original {original_width}x{image_height} scale:{scale:.4f} "
++                f"box {x},{y} {image.shape[1]}x{image.shape[0]}")
+             if category_name in feature_dict:
+                 existing_box = box_dict[category_name]
+                 if existing_box.x == x and existing_box.y == y and existing_box.width == image.shape[
+diff --git a/tests/test_macos_backend.py b/tests/test_macos_backend.py
+index b42751e..14b2c84 100644
+--- a/tests/test_macos_backend.py
++++ b/tests/test_macos_backend.py
+@@ -556,28 +556,51 @@ def test_screen_capture_crops_the_window_title_bar_before_padding():
+     assert transform["offset_x"] == (832 - 748) // 2
+ 
+ 
+-def test_screen_capture_rejects_a_chrome_crop_that_breaks_the_geometry():
+-    """A flat sky at the top of a 16:10 scene is content, not a title bar."""
++def test_screen_capture_rejects_a_chrome_crop_that_is_not_title_bar_sized():
++    """A deep flat band at the top of a scene is content, not a macOS title bar."""
+     helper = FakeHelper([window_record(width=748, height=500)])
+     _, capture = make_capture(helper, canvas_mode="auto")
+     rng = np.random.default_rng(9)
+     frame = rng.integers(0, 255, (500, 748, 3), dtype=np.uint8)
+-    frame[:40] = 120  # flat but the remaining 748x460 ratio is not a real viewport
++    frame[:40] = 120  # flat, but a title bar is ~28pt, not 40
+ 
+-    assert capture._detect_title_bar(frame) == 40  # the detector alone fires
+-    assert capture._split_border(frame)[0] == 0    # the geometry check rejects it
++    assert capture._detect_title_bar(frame) == 0
++    assert capture._split_border(frame)[0] == 0
+ 
+ 
+ def test_title_bar_detection_handles_dark_light_and_gradient_chrome():
++    helper = FakeHelper([window_record(width=748, height=500)])
++    _, capture = make_capture(helper, canvas_mode="auto")
++
+     for colour in (28, 42, 230):
+-        assert MacScreenCaptureMethod._detect_title_bar(title_bar_frame(colour=colour)) == 32
++        assert capture._detect_title_bar(title_bar_frame(colour=colour)) == 32
+     gradient = title_bar_frame()
+     ramp = np.linspace(-4, 4, 32).reshape(-1, 1, 1)
+     gradient[:32] = np.clip(gradient[:32].astype(int) + ramp, 0, 255).astype(np.uint8)
+-    assert MacScreenCaptureMethod._detect_title_bar(gradient) == 32
++    assert capture._detect_title_bar(gradient) == 32
+     # A fully detailed frame has no title bar, and neither does a small test frame.
+-    assert MacScreenCaptureMethod._detect_title_bar(title_bar_frame(title_bar=0)) == 0
+-    assert MacScreenCaptureMethod._detect_title_bar(np.zeros((40, 40, 3), dtype=np.uint8)) == 0
++    assert capture._detect_title_bar(title_bar_frame(title_bar=0)) == 0
++    assert capture._detect_title_bar(np.zeros((40, 40, 3), dtype=np.uint8)) == 0
++    # Retina capture (2x): the same 28pt title bar is ~64px.
++    retina = title_bar_frame(content_height=1118, title_bar=64, width=1728)
++    assert capture._detect_title_bar(retina) == 64
++
++
++def test_screen_capture_locks_the_chrome_rows_with_the_canvas_decision():
++    """A later frame with a flat band must not move the locked crop."""
++    helper = FakeHelper([window_record(width=748, height=500)])
++    _, capture = make_capture(helper, canvas_mode="auto")
++    frame = title_bar_frame()
++
++    for _ in range(capture._CANVAS_STABLE_FRAMES):
++        capture._normalize_content_frame(frame)
++    assert capture._chrome_rows == 32
++
++    shifted = title_bar_frame(noise_seed=42)
++    shifted[:32] = 200  # same geometry, different title bar colour
++    capture._normalize_content_frame(shifted)
++    assert capture._chrome_rows == 32
++    assert capture.canvas_transform["crop_y"] == 32
+ 
+ 
+ def test_healthy_screen_capture_stream_does_not_reenumerate_windows():
+-- 
+2.56.1
+

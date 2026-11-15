@@ -1,0 +1,346 @@
+From 08c0601392f6dba8a0eb882c91dd1cb027683194 Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Sun, 4 Oct 2026 20:16:26 +0800
+Subject: [PATCH 15/48] fix(macos): route every pickup check through one
+ template+OCR entry point
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+pick_f and is_pick_f called find_one directly, so the OCR fallback only covered
+find_f_with_text and the auto-pick trigger. They now all go through find_pick_up_f,
+and the fallback returns the prompt *label* box: it is part of the prompt, so a
+caller that just needs to know a prompt exists and a caller that presses F both work
+without a guessed badge offset.
+
+Validated against the real OCR engine: a painted F badge + '吸收' label on a live
+frame is found and the returned box covers the label (new integration test, skipped
+when no frame or model is present).
+---
+ src/task/AutoPickTask.py            |  11 +-
+ src/task/BaseWWTask.py              |  44 +++----
+ tests/test_ocr_pickup_prompt.py     |  13 +-
+ tests/test_ocr_prompt_real_frame.py | 178 ++++++++++++++++++++++++++++
+ 4 files changed, 211 insertions(+), 35 deletions(-)
+ create mode 100644 tests/test_ocr_prompt_real_frame.py
+
+diff --git a/src/task/AutoPickTask.py b/src/task/AutoPickTask.py
+index b231f93..b93d578 100644
+--- a/src/task/AutoPickTask.py
++++ b/src/task/AutoPickTask.py
+@@ -35,14 +35,9 @@ class AutoPickTask(TriggerTask, BaseWWTask):
+             return
+         start = time.time()
+         while time.time() - start < 1:
+-            f = self.find_one('pick_up_f_hcenter_vcenter', box=self.f_search_box,
+-                              threshold=0.8)
+-            from_ocr = False
+-            if not f:
+-                # The badge template scores ~0.15 on the App Store client, so the
+-                # prompt is found by OCR instead (see BaseWWTask.find_f_by_ocr).
+-                f = self.find_f_by_ocr(self.config.get('Pick Up White List'))
+-                from_ocr = f is not None
++            # The badge template scores ~0.15 on the App Store client, so the prompt
++            # is found by OCR instead (see BaseWWTask.find_pick_up_f).
++            f, from_ocr = self.find_pick_up_f(target_text=self.config.get('Pick Up White List'))
+             if not f:
+                 return
+             if not from_ocr:
+diff --git a/src/task/BaseWWTask.py b/src/task/BaseWWTask.py
+index f65eceb..163ccfa 100644
+--- a/src/task/BaseWWTask.py
++++ b/src/task/BaseWWTask.py
+@@ -124,6 +124,19 @@ class BaseWWTask(BaseTask):
+     _F_PROMPT_PATTERN = re.compile('吸收|调查|拾取|开启|采集|领取|挑战|进入|传送|查看|对话|'
+                                    'Absorb|Investigate|Pick|Collect|Open|Claim|Enter', re.IGNORECASE)
+ 
++    def find_pick_up_f(self, box=None, target_text=None):
++        """Return (box, from_ocr) for the interaction prompt badge.
++
++        Template first (exact on Windows builds), then the OCR fallback, because on
++        the App Store client the badge template never reaches the 0.8 threshold.
++        """
++        found = self.find_one(Labels.pick_up_f_hcenter_vcenter, box=box or self.f_search_box,
++                              threshold=0.8)
++        if found:
++            return found, False
++        ocr_box = self.find_f_by_ocr(target_text)
++        return ocr_box, ocr_box is not None
++
+     def find_f_by_ocr(self, target_text=None):
+         """macOS fallback: find the interaction prompt by reading its text.
+ 
+@@ -150,30 +163,22 @@ class BaseWWTask(BaseTask):
+         if not texts:
+             return None
+ 
+-        text = texts[0]
+-        badge = max(14, int(text.height * 1.2))
+-        box = text.copy(
+-            x_offset=-badge * 3.4,
+-            y_offset=-(badge - text.height) / 2,
+-            width_offset=badge * 3.4 - text.width,
+-            height_offset=badge - text.height,
+-            name='pick_up_f_ocr',
+-        )
+-        logger.info(f'macOS OCR found the interaction prompt «{getattr(text, "name", text)}» '
+-                    f'at ({int(text.x)},{int(text.y)}) -> badge box ({int(box.x)},{int(box.y)})')
++        # The label box itself is returned: it is part of the prompt, so callers that
++        # only need "is there a prompt" and callers that press F both work, and no
++        # guessed badge offset can drift. Upstream derives the label box from the
++        # badge with a 5.2 badge-width gap, which is the reverse of this.
++        box = texts[0].copy(name='pick_up_label_ocr')
++        logger.info(f'macOS OCR found the interaction prompt «{getattr(box, "name", box)}» '
++                    f'at ({int(box.x)},{int(box.y)}) {int(box.width)}x{int(box.height)}')
+         return box
+ 
+     def find_f_with_claim_text(self):
+         return self.find_f_with_text(target_text=[re.compile('领取|領取|Claim', re.IGNORECASE)])
+ 
+     def find_f_with_text(self, target_text=None):
+-        f = self.find_one(Labels.pick_up_f_hcenter_vcenter, box=self.f_search_box, threshold=0.8)
+-        from_ocr = False
++        f, from_ocr = self.find_pick_up_f(target_text=target_text)
+         if not f:
+-            f = self.find_f_by_ocr(target_text)
+-            from_ocr = f is not None
+-            if not f:
+-                return None
++            return None
+         if not target_text:
+             return f
+ 
+@@ -634,7 +639,7 @@ class BaseWWTask(BaseTask):
+                 return True
+ 
+     def pick_f(self, handle_claim=True):
+-        if self.find_one('pick_up_f_hcenter_vcenter', box=self.f_search_box, threshold=0.8):
++        if self.find_pick_up_f(target_text=self.config.get('Pick Up White List'))[0]:
+             self.send_key('f', after_sleep=1)
+             if not handle_claim:
+                 return True
+@@ -643,8 +648,7 @@ class BaseWWTask(BaseTask):
+                 return True
+ 
+     def is_pick_f(self):
+-        f = self.find_one('pick_up_f_hcenter_vcenter', box=self.f_search_box,
+-                          threshold=0.8)
++        f = self.find_pick_up_f(target_text=self.config.get('Pick Up White List'))[0]
+         if not f:
+             return False
+         dialog_search = f.copy(x_offset=f.width * 3, width_offset=f.width * 1.8, height_offset=f.height * 2,
+diff --git a/tests/test_ocr_pickup_prompt.py b/tests/test_ocr_pickup_prompt.py
+index 6bc3dfe..74badc3 100644
+--- a/tests/test_ocr_pickup_prompt.py
++++ b/tests/test_ocr_pickup_prompt.py
+@@ -62,17 +62,16 @@ class FakeTask:
+ @unittest.skipIf(sys.platform == 'win32', 'macOS only fallback')
+ class TestOcrPickupPrompt(unittest.TestCase):
+ 
+-    def test_badge_box_is_derived_to_the_left_of_the_label(self):
++    def test_returned_box_is_the_prompt_label(self):
+         method = load_method('find_f_by_ocr')
+         label = FakeBox(1000, 560, 40, 16, '吸收')
+         box = method(FakeTask([label]))
+         self.assertIsNotNone(box)
+-        self.assertEqual('pick_up_f_ocr', box.name)
+-        # The badge sits to the left of, and is taller than, the label text.
+-        self.assertLess(box.x + box.width, label.x + 1)
+-        self.assertGreater(box.height, label.height)
+-        # The badge must stay on top of the label's vertical centre.
+-        self.assertAlmostEqual(box.y + box.height / 2, label.y + label.height / 2, delta=2)
++        self.assertEqual('pick_up_label_ocr', box.name)
++        # The label is part of the prompt, so it is returned unchanged: callers only
++        # need "is there a prompt", and no guessed badge offset can drift.
++        self.assertEqual((label.x, label.y, label.width, label.height),
++                         (box.x, box.y, box.width, box.height))
+ 
+     def test_no_text_means_no_prompt(self):
+         method = load_method('find_f_by_ocr')
+diff --git a/tests/test_ocr_prompt_real_frame.py b/tests/test_ocr_prompt_real_frame.py
+new file mode 100644
+index 0000000..8b72fac
+--- /dev/null
++++ b/tests/test_ocr_prompt_real_frame.py
+@@ -0,0 +1,178 @@
++"""Integration test for the macOS OCR interaction-prompt fallback.
++
++The F badge template only reaches ~0.15 on the App Store client (measured on live
++frames, at exactly the annotated position), so pickup has to come from reading the
++prompt's label. This test paints a realistic prompt onto a real captured frame and
++runs the real OCR engine through ``BaseWWTask.find_f_by_ocr``, which is the only way
++to validate the fallback without waiting for an in-game drop.
++
++Skipped when no captured frame or OCR model is available.
++"""
++
++import json
++import re
++import sys
++import unittest
++from pathlib import Path
++
++import numpy as np
++
++REPO_ROOT = Path(__file__).resolve().parents[2]
++FRAME_CANDIDATES = (
++    Path('/tmp/r7_combat_full.png'),
++    Path('/tmp/okww_live.png'),
++)
++ANNOTATIONS = REPO_ROOT / 'ok-ww' / 'assets' / 'coco_annotations.json'
++
++
++def load_annotated_box(name):
++    """Return the scaled box for a feature, as the app would compute it."""
++    if not ANNOTATIONS.is_file():
++        return None
++    data = json.loads(ANNOTATIONS.read_text(encoding='utf-8'))
++    source = None
++    for image in data.get('images', []):
++        source = (image.get('width'), image.get('height'))
++    for category in data.get('categories', []):
++        if category.get('name') == name or category.get('key') == name:
++            for annotation in data.get('annotations', []):
++                if annotation.get('category_id') == category.get('id') and source:
++                    x, y, w, h = annotation['bbox']
++                    scale = min(1728 / source[0], 1118 / source[1])
++                    return (x * scale + 130, y * scale, w * scale, h * scale)
++    return None
++
++
++class FakeBox:
++    def __init__(self, x, y, width, height, name=''):
++        self.x, self.y, self.width, self.height, self.name = x, y, width, height, name
++
++    def copy(self, x_offset=0, y_offset=0, width_offset=0, height_offset=0, name=None):
++        return FakeBox(self.x + x_offset, self.y + y_offset, self.width + width_offset,
++                       self.height + height_offset, name or self.name)
++
++
++@unittest.skipIf(sys.platform == 'win32', 'macOS only fallback')
++class TestOcrPromptOnRealFrame(unittest.TestCase):
++
++    @classmethod
++    def setUpClass(cls):
++        import cv2
++
++        cls.cv2 = cv2
++        cls.frame_path = next((p for p in FRAME_CANDIDATES if p.is_file()), None)
++        if cls.frame_path is None:
++            raise unittest.SkipTest('no captured frame available for the OCR test')
++        cls.frame = cv2.imread(str(cls.frame_path))
++        try:
++            from onnxocr.onnx_paddleocr import ONNXPaddleOcr
++
++            cls.ocr = ONNXPaddleOcr(use_npu=False, use_openvino=False)
++        except Exception as error:  # noqa: BLE001
++            raise unittest.SkipTest(f'OCR engine unavailable: {error}')
++
++    CJK_FONTS = (
++        '/System/Library/Fonts/PingFang.ttc',
++        '/System/Library/Fonts/STHeiti Medium.ttc',
++        '/Library/Fonts/Arial Unicode.ttf',
++    )
++
++    def _paint_label(self, frame, label, origin, size=30):
++        """Draw the label with a real CJK font (cv2's Hershey fonts cannot)."""
++        from PIL import Image, ImageDraw, ImageFont
++
++        font = None
++        for path in self.CJK_FONTS:
++            if Path(path).is_file():
++                try:
++                    font = ImageFont.truetype(path, size)
++                    break
++                except OSError:
++                    continue
++        if font is None:
++            raise unittest.SkipTest('no CJK font available to paint the prompt label')
++
++        image = Image.fromarray(frame[:, :, ::-1])
++        draw = ImageDraw.Draw(image)
++        # The game draws prompt text with a dark outline so it stays readable on any
++        # scenery; without it a painted white label on a bright frame is invisible.
++        draw.text((origin[0], origin[1] - size), label, fill=(252, 252, 252), font=font,
++                  stroke_width=3, stroke_fill=(18, 18, 18))
++        return np.asarray(image)[:, :, ::-1].copy()
++
++    def _task_with_prompt(self, label='吸收'):
++        cv2 = self.cv2
++        frame = self.frame.copy()
++        height, width = frame.shape[:2]
++        # Put the prompt where the game shows it: horizontal centre, slightly below.
++        badge_w = badge_h = 30
++        badge_x = width // 2 - 40
++        badge_y = int(height * 0.52)
++        cv2.rectangle(frame, (badge_x, badge_y), (badge_x + badge_w, badge_y + badge_h), (245, 245, 245), -1)
++        cv2.putText(frame, 'F', (badge_x + 7, badge_y + badge_h - 8), cv2.FONT_HERSHEY_SIMPLEX,
++                    0.9, (25, 25, 25), 2)
++        text_x = badge_x + int(badge_w * 4.6)
++        text_y = badge_y + badge_h - 2
++        frame = self._paint_label(frame, label, (text_x, text_y), size=int(badge_h * 1.25))
++        return frame, (badge_x, badge_y, badge_w, badge_h), (text_x, text_y)
++
++    def test_fallback_locates_a_painted_prompt(self):
++        import ast
++
++        source = (REPO_ROOT / 'ok-ww' / 'src' / 'task' / 'BaseWWTask.py').read_text(encoding='utf-8')
++        module = ast.parse(source)
++        class_node = next(node for node in module.body
++                          if isinstance(node, ast.ClassDef) and node.name == 'BaseWWTask')
++        methods = [node for node in class_node.body
++                   if isinstance(node, ast.FunctionDef) and node.name in ('find_f_by_ocr',)]
++        compiled = ast.fix_missing_locations(ast.Module(body=[
++            ast.Import(names=[ast.alias(name='re', asname=None)]),
++            ast.Import(names=[ast.alias(name='sys', asname=None)]),
++            ast.ImportFrom(module='ok', names=[ast.alias(name='logger', asname=None)], level=0),
++            ast.ClassDef(name='Holder', bases=[], keywords=[], decorator_list=[], body=methods),
++        ], type_ignores=[]))
++        from ok import logger
++
++        namespace = {'logger': logger}
++        exec(compile(compiled, '<test>', 'exec'), namespace)
++        find_f_by_ocr = namespace['Holder'].__dict__['find_f_by_ocr']
++
++        frame, badge, text = self._task_with_prompt()
++        ocr_engine = self.ocr
++
++        class Task:
++            _F_PROMPT_PATTERN = re.compile('吸收|调查|拾取|开启|Absorb')
++            config = {'OCR Pickup Prompt (macOS)': True}
++            f_search_box = FakeBox(text[0] - 260, text[1] - 260, 520, 520, 'search')
++
++            @staticmethod
++            def ocr(box=None, match=None, **kwargs):
++                result = ocr_engine.ocr(frame)
++                items = result[0] if result and isinstance(result[0], list) and result[0] \
++                    and isinstance(result[0][0], (list, tuple)) else result
++                boxes = []
++                for item in items or []:
++                    try:
++                        corners, (value, score) = item[0], item[1]
++                    except (IndexError, TypeError, ValueError):
++                        continue
++                    if match and not any(pattern.search(str(value)) for pattern in match):
++                        continue
++                    xs = [point[0] for point in corners]
++                    ys = [point[1] for point in corners]
++                    boxes.append(FakeBox(min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys),
++                                         str(value)))
++                return boxes
++
++        box = find_f_by_ocr(Task)
++        self.assertIsNotNone(box, 'the painted 吸收 prompt should be found by OCR')
++        # The returned box is the prompt label, which sits just right of the badge and
++        # shares its vertical band.
++        self.assertTrue(badge[0] <= box.x <= text[0] + 120,
++                        f'label box x {box.x:.0f} should sit between the badge at {badge[0]} '
++                        f'and the label at {text[0]}')
++        self.assertLess(abs((box.y + box.height / 2) - (badge[1] + badge[3] / 2)), badge[3] * 1.5)
++
++
++if __name__ == '__main__':
++    unittest.main()
+-- 
+2.56.1
+

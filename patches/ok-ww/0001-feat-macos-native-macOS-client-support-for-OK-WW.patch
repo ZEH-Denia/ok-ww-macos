@@ -1,0 +1,2673 @@
+From 149453a5ce3f64fa0715e4038b154dfca05b7c59 Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Sun, 4 Oct 2026 18:01:36 +0800
+Subject: [PATCH 01/48] feat(macos): native macOS client support for OK-WW
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- config: macos platform block (bundle id/owner/interaction/capture/fps/
+  capture_scale/canvas/auto_focus/stop hotkey/corner failsafe), platform OCR
+  params, Windows-only tasks filtered out of the task list
+- combat/task: replace win32api cursor calls with ok.util.window helpers
+- WWOneTimeTask: guard the Windows-only interaction imports
+- OnnxYolo8Detect: prefer the CoreML execution provider on macOS (2x faster)
+- scripts: macos_doctor (pre-flight), macos_device_check (no-permission chain
+  check), install_macos.sh + double-clickable launcher
+- docs/macos: 使用说明 / 故障排查
+- tests: import sentinels for the non-Windows task registry
+---
+ config.py                                     |  46 +-
+ .../game-ui-hotkeys-calibration-2026-07-25.md | 253 +++++++++++
+ docs/macos/macos-debug-session-2026-07-25.md  | 426 ++++++++++++++++++
+ docs/macos/macos-pitfalls-2026-07-25.md       | 250 ++++++++++
+ docs/macos/macos-port-plan.md                 | 214 +++++++++
+ ...77\347\224\250\350\257\264\346\230\216.md" | 117 +++++
+ ...05\351\232\234\346\216\222\346\237\245.md" |  95 ++++
+ scripts/install_macos.sh                      | 107 +++++
+ scripts/launch_okww.command                   |  50 ++
+ scripts/macos_device_check.py                 | 113 +++++
+ scripts/macos_doctor.py                       | 421 +++++++++++++++++
+ scripts/macos_probe.py                        | 190 ++++++++
+ src/OnnxYolo8Detect.py                        |   8 +-
+ src/combat/CombatCheck.py                     |   9 +-
+ src/task/MouseResetTask.py                    |   7 +-
+ src/task/MultiAccountDailyTask.py             |   7 +
+ src/task/WWOneTimeTask.py                     |  12 +-
+ tests/TestMultiAccountDailyTask.py            |   7 +
+ tests/test_macos_imports.py                   |  64 +++
+ 19 files changed, 2381 insertions(+), 15 deletions(-)
+ create mode 100644 docs/macos/game-ui-hotkeys-calibration-2026-07-25.md
+ create mode 100644 docs/macos/macos-debug-session-2026-07-25.md
+ create mode 100644 docs/macos/macos-pitfalls-2026-07-25.md
+ create mode 100644 docs/macos/macos-port-plan.md
+ create mode 100644 "docs/macos/\344\275\277\347\224\250\350\257\264\346\230\216.md"
+ create mode 100644 "docs/macos/\346\225\205\351\232\234\346\216\222\346\237\245.md"
+ create mode 100755 scripts/install_macos.sh
+ create mode 100755 scripts/launch_okww.command
+ create mode 100644 scripts/macos_device_check.py
+ create mode 100644 scripts/macos_doctor.py
+ create mode 100644 scripts/macos_probe.py
+ create mode 100644 tests/test_macos_imports.py
+
+diff --git a/config.py b/config.py
+index df6900f..7bb4f61 100644
+--- a/config.py
++++ b/config.py
+@@ -1,5 +1,6 @@
+ import os
+ import re
++import sys
+ from pathlib import Path
+ 
+ from ok import Box, ConfigOption, Icon
+@@ -149,6 +150,19 @@ char_config_option = ConfigOption('Character Config', {
+     'Chisa DPS': False,
+ }, description='Character Config', show_at_tab=True, icon=Icon.PEOPLE)
+ 
++# Windows-only tasks: they drive Win32 window/registry APIs that have no macOS
++# equivalent, so they must be dropped from the task list instead of failing at
++# import time on other platforms.
++windows_only_task_names = {'MultiAccountDailyTask'}
++
++
++def platform_tasks(tasks):
++    """Drop tasks that only exist on Windows when running on another platform."""
++    if sys.platform == 'win32':
++        return tasks
++    return [task for task in tasks if task[1] not in windows_only_task_names]
++
++
+ monthly_card_config_option = ConfigOption('Monthly Card Config', {
+     'Check Monthly Card': True,
+     'Monthly Card Time': 4
+@@ -172,8 +186,10 @@ config = {
+         'lib': 'onnxocr',
+         'auto_simplify': True,
+         'params': {
+-            'use_openvino': True,
+-            'use_npu': True,
++            # OpenVINO / NPU acceleration only exists on Windows; macOS uses the
++            # onnxruntime CPU (or CoreML) path of onnxocr.
++            'use_openvino': sys.platform == 'win32',
++            'use_npu': sys.platform == 'win32',
+         }
+     },
+     'my_app': ['src.globals', 'Globals'],
+@@ -210,6 +226,28 @@ config = {
+         'check_night_light': True,
+         'force_no_night_light': False,
+     },
++    'macos': {  # required when driving the native macOS game client
++        # The mainland client is com.kurogame.mingchao; the global/Steam build
++        # uses com.kurogame.wutheringwaves.global. Bundles are stable while the
++        # localized owner name is not, so the bundle id is what matters.
++        'bundle_id': 'com.kurogame.mingchao',
++        'owner_name': '鸣潮',
++        'app_path': '/Applications/鸣潮.app',
++        'interaction': 'MacForeground',
++        'capture_method': ['ScreenCaptureKit'],
++        'fps': 30,
++        # 1.0 captures at point resolution (recommended: template matching cost
++        # scales with area). Use 2.0 for native Retina pixels.
++        'capture_scale': 1.0,
++        # auto | none | crop_bars | pad_16_9 -- how the captured window is mapped
++        # onto the 16:9 canvas the template set was authored for.
++        'canvas': 'auto',
++        # Bring the game back to the front while a task runs (macOS input is
++        # foreground-only, so losing focus silently stops all input).
++        'auto_focus': True,
++        'stop_hotkey': 'F9',
++        'corner_failsafe': True,
++    },
+     'window_size': {
+         'width': 1200,
+         'height': 800,
+@@ -259,7 +297,7 @@ config = {
+     'launcher_log_file': 'logs/launcher.log',
+     'launcher_error_log_file': 'logs/launcher_error.log',
+     'version': version,
+-    'onetime_tasks': [  # tasks to execute
++    'onetime_tasks': platform_tasks([  # tasks to execute
+         ["src.task.DailyTask", "DailyTask"],
+         ["src.task.FarmEchoTask", "FarmEchoTask"],
+         ["src.task.NightmareNestTask", "NightmareNestTask"],
+@@ -272,7 +310,7 @@ config = {
+         ["src.task.ChangeEchoTask", "ChangeEchoTask"],
+         ["src.task.GardenTask", "GardenTask"],
+         # ["src.task.DiagnosisTask", "DiagnosisTask"],
+-    ], 'trigger_tasks': [
++    ]), 'trigger_tasks': [
+         ["src.task.AutoCombatTask", "AutoCombatTask"],
+         ["src.task.AutoPickTask", "AutoPickTask"],
+         ["src.task.AutoLoginTask", "AutoLoginTask"],
+diff --git a/docs/macos/game-ui-hotkeys-calibration-2026-07-25.md b/docs/macos/game-ui-hotkeys-calibration-2026-07-25.md
+new file mode 100644
+index 0000000..6c4c2e3
+--- /dev/null
++++ b/docs/macos/game-ui-hotkeys-calibration-2026-07-25.md
+@@ -0,0 +1,253 @@
++# 《鸣潮》macOS 界面、按键与坐标校准
++
++日期：2026-07-25
++适用画面：`1920 × 1080`、`16:9`
++窗口 bundle ID：`com.kurogame.wutheringwaves.global`
++
++> 相对坐标以游戏捕获帧左上角为 `(0, 0)`、右下角为 `(1, 1)`。像素坐标只用于
++> 说明本次 `1920 × 1080` 实机位置；实际输入必须经过窗口 point/像素换算。
++
++## 1. 当前游戏热键配置
++
++配置来源：`configs/Game Hotkey.json`
++
++| 功能 | 当前按键 | 配置字段 |
++| --- | --- | --- |
++| 声骸技能 | `Q` | `Echo Key` |
++| 共鸣解放 | `R` | `Liberation Key` |
++| 共鸣技能 | `E` | `Resonance Key` |
++| 探索工具 | `T` | `Tool Key` |
++| 跳跃 | `Space` | `Jump Key` |
++| 闪避 | `Left Shift` | `Dodge Key` |
++| 声骸/轮盘相关 | `Tab` | `Wheel Key` |
++| 索拉指南 | `F2` | `Guidebook Key` |
++| 背包 | `B` | `Bag Key` |
++
++代码中还使用但未写入该 JSON 的基础操作：
++
++| 功能 | 按键/输入 | 备注 |
++| --- | --- | --- |
++| 返回、关闭一层界面 | `Esc` | 必须逐层验证，最多执行有限次数 |
++| 地图 | `M` | `zoom_map()` 使用 |
++| 交互、拾取 | `F` | 自动拾取已在实机验证 |
++| 普通攻击 | 鼠标左键 | macOS 无坐标点击需使用当前光标或窗口中心 |
++| 临时显示/操作鼠标 | `Option/Alt + 点击` | macOS 输入兼容手段，不是普通游戏热键配置 |
++
++如果游戏内改键，必须同步修改 `configs/Game Hotkey.json`，否则 OK-WW 仍会发送旧键。
++
++## 2. 游戏与 OK-WW 界面条件
++
++当前实机条件：
++
++- 原生 Mac 版《鸣潮》；
++- 游戏捕获帧 `1920 × 1080`；
++- 画面比例 `16:9`；
++- OK-WW 使用 `ScreenCaptureKit`，目标帧率 30 fps；
++- 输入后端为 `MacForeground`；
++- OCR 使用 ONNX CPU 路径；
++- 任务执行时游戏必须在前台。
++
++本轮实机窗口：
++
++```text
++bundle_id: com.kurogame.wutheringwaves.global
++title: 鸣潮
++capture resolution: 1920x1080
++```
++
++窗口 ID 和 PID 每次启动都会变化，不能写成持久配置。
++
++## 3. 索拉指南主要坐标
++
++| 目标 | 相对坐标/区域 | 1920×1080 约值 | 用途 |
++| --- | --- | --- | --- |
++| 大世界索拉指南图标 | `(0.759, 0.050)` | `(1457, 54)` | F2 失效时的原子 `Alt+点击` 备用入口 |
++| 索拉指南标题 OCR | `(0.03,0.02)–(0.28,0.11)` | `x=58–538, y=22–119` | 验证索拉指南子页面 |
++| 活跃行迹侧栏图标 | `(0.038, 0.173)` | `(73, 187)` | 进入日常活跃度页面 |
++| 素材获取侧栏图标 | `(0.039, 0.427)` | `(75, 461)` | 进入素材获取页面 |
++| 素材获取标题 OCR | `(0.00,0.00)–(0.18,0.10)` | `x=0–346, y=0–108` | 坐标操作前验证页面 |
++
++必须先识别页面标题，再点击侧栏坐标。旧图标模板可能匹配到错误入口。
++
++## 4. 素材获取左侧大类分布
++
++代码当前使用的通用点击横坐标约为 `x=0.24`。本次实机扫描使用了更靠近选项中心且
++同样安全的 `x≈0.208`。两者都位于左侧大类卡片内部。
++
++| 大类 | 代码点击 y | 本次实机中心 y | 1920×1080 实机约值 |
++| --- | --- | --- | --- |
++| 模拟领域 | `0.30` | `0.280` | `(400, 302)` |
++| 凝素领域 | `0.40` | `0.391` | `(400, 422)` |
++| 讨伐强敌 | `0.49` | `0.507` | `(400, 548)` |
++| 战歌重奏 | `0.61` | `0.619` | `(400, 668)` |
++| 无音清剿 | `0.73` | `0.730` | `(400, 788)` |
++| 残象聚落 | `0.83` | `0.841` | `(400, 908)` |
++
++这里的像素值是实机扫描点，不应在其他分辨率中直接使用。
++
++## 5. 素材获取右侧区域
++
++当前代码常量：
++
++| 用途 | 相对位置/区域 | 1920×1080 约值 |
++| --- | --- | --- |
++| 培养目标 OCR | `(0.095,0.095)–(0.345,0.205)` | `x=182–662, y=103–221` |
++| 入口按钮 OCR | `(0.825,0.185)–(0.960,0.885)` | `x=1584–1843, y=200–956` |
++| 同行副本名称 OCR 横向范围 | `x=0.405–0.760` | `x=778–1459` |
++| 培养目标行头像标记 | `x=0.360–0.379` | `x=691–728` |
++| 材料掉落指纹（排除首个经验图标） | `x=0.695–0.830` | `x=1334–1594` |
++| 入口点击横坐标 | `x=0.895` | `x≈1718` |
++| 最右侧纵向滚动条 | `x=0.973` | `x≈1868` |
++| 扫描滚动锚点 | `y=(0.195,0.34,0.49,0.64,0.79,0.875)` | `y≈211,367,529,691,853,945` |
++
++右侧奖励图标本身可以横向滚动。要扫描地区列表，应拖动最右侧纵向滚动条，不能在奖励
++图标行发送滚轮后假设整个列表已经下移。
++
++按钮 OCR 当前识别：
++
++- `前往`
++- `直接挑战`
++- `直接挑戰`
++- `Go`
++- `Challenge`
++
++`前往` 左侧第一个奖励图标是通用经验值，不参与材料等价性判断。后续武器/技能材料
++图标用于建立掉落指纹；关卡名称只用于导航和日志。
++
++在 `2026-07-25 20:08:30` 的 1920×1080 截图上，收窄后的目标头像区域只在首行
++得到明显饱和度与头像相似度；其余三行接近空白。四种武器材料行之间的逐图标平均
++感知哈希距离最小约为 `34.7`，代码采用更严格的 `24` 作为同材料阈值。
++
++### 5.1 爱弥斯培养目标与材料详情实机点击
++
++以下坐标均由 OK-WW 的 macOS 原生辅助程序在 `1920×1080` 游戏窗口中实际发送。
++像素坐标是窗口相对 point；括号中为相对坐标。角色列表和材料行会随账号状态、
++培养进度和滚动位置改变，因此这些值用于回归校准，不作为永久无条件点击位置。
++
++| 操作 | 1920×1080 坐标 | 相对坐标 | 实机结果 |
++| --- | ---: | ---: | --- |
++| 打开培养目标选择页 | `(610, 183)` | `(0.3177, 0.1694)` | 成功 |
++| 选择爱弥斯角色卡 | `(287, 470)` | `(0.1495, 0.4352)` | 成功 |
++| 点击“设为培养目标” | `(1685, 984)` | `(0.8776, 0.9111)` | 成功 |
++| 点击空白处关闭材料详情 | `(1750, 1000)` | `(0.9115, 0.9259)` | 成功 |
++
++爱弥斯材料总览顶部位置：
++
++| 材料 | 1920×1080 点击坐标 | 相对坐标 | 当时拥有/需要 |
++| --- | ---: | ---: | ---: |
++| 我们的选择 | `(1476, 285)` | `(0.7688, 0.2639)` | `11/16` |
++| 叠翼偏振体 | `(1476, 435)` | `(0.7688, 0.4028)` | `3/71` |
++| 忆中沉金 | `(1476, 584)` | `(0.7688, 0.5407)` | `0/14` |
++| 时苔茸 | `(1476, 734)` | `(0.7688, 0.6796)` | `0/20` |
++| 高频啸花声核 | `(1367, 882)` | `(0.7120, 0.8167)` | `1/3` |
++| 全频啸花声核 | `(1476, 882)` | `(0.7688, 0.8167)` | `1/45` |
++
++滚动到列表中段后，遗漏材料的位置为：
++
++| 材料 | 1920×1080 点击坐标 | 相对坐标 | 当时拥有/需要 |
++| --- | ---: | ---: | ---: |
++| 全频锐棱声核 | `(1476, 664)` | `(0.7688, 0.6148)` | `2/12` |
++
++滚动与拖动校准：
++
++| 操作 | 起点 | 终点/增量 | 结果 |
++| --- | ---: | ---: | --- |
++| 列表区域滚轮 | `(1500, 850)` | `-10` 或 `+10` 行 | 游戏未响应，不应依赖 |
++| 将最右滚动条拖到底部 | `(1870, 450)` | `(1870, 900)`，`700 ms` | 成功，进入声骸培养区域 |
++| 从底部拖回材料列表中段 | `(1870, 760)` | `(1870, 500)`，`600 ms` | 成功，显示遗漏材料 |
++
++最右侧滚动条横坐标为 `1870/1920≈0.9740`。拖动前必须确认当前页面仍为素材获取，
++并用截图验证拖动后的分区标题。材料清单结束标志是下一分区标题“声骸培养”出现。
++
++本次还验证了一个坐标陷阱：Codex 屏幕预览曾缩放为 `1368×768`，在该预览上读取的
++`(435,130)` 不能直接传给 OK-WW；对应的真实窗口坐标约为 `(610,183)`。OK-WW
++操作必须始终以捕获帧或探针报告的原始窗口尺寸计算坐标。
++
++## 6. 活跃行迹页面分布
++
++| 用途 | 相对位置/区域 | 说明 |
++| --- | --- | --- |
++| 页面标题 OCR | `(0.00,0.00)–(0.18,0.10)` | 验证 `活跃行迹` |
++| 活跃度 Tab OCR | `(0.05,0.04)–(0.35,0.20)` | 验证或点击 `活跃度` |
++| `N/180` OCR 区域 | `(0.18,0.15)–(0.48,0.82)` | 查找累计消耗结晶波片任务 |
++| 同行 `前往` 横坐标 | `x=0.885` | 纵坐标来自 `N/180` OCR 框中心 |
++| 当前活跃点数 OCR | `(0.16,0.82)–(0.25,0.90)` | 判断奖励是否达到 100 |
++| 日常任务领取 OCR | `(0.80,0.16)–(0.98,0.79)` | 只匹配领取文字 |
++| 100 点奖励区域 | `(0.75,0.72)–(0.99,0.98)` | 页面与点数验证后才允许操作 |
++
++`N/180` 行会随任务排序变化，因此不能把“前往”的纵坐标写死。
++
++## 7. 大世界与菜单识别设置
++
++当前关键参数：
++
++| 参数 | 当前值 | 原因 |
++| --- | --- | --- |
++| 宽屏 UI 缩放 | `0.75` | 兼容当前界面比例 |
++| 队伍 UI 搜索容差 | `0.03` | Mac 实机角色 UI 相对模板偏移约 45 像素 |
++| 大世界单次探测超时 | `3 s` | 避免长时间误判 |
++| 稳定等待 | `0.25 s` | 等待界面切换完成 |
++| 最大 Esc 尝试 | `3` | 防止菜单/大世界无限横跳 |
++
++自动拾取 F 提示在本机约位于：
++
++```text
++x≈1179
++```
++
++当前搜索框已扩展为大约：
++
++```text
++x=1160, y=445, width=140, height=150
++```
++
++## 8. macOS 输入约定
++
++### 普通按键
++
++通过 Quartz `CGEvent` 向当前前台游戏发送。
++
++### 原子修饰点击
++
++需要 `Option/Alt + 点击` 时，应在同一个后端命令中：
++
++1. 按下修饰键；
++2. 发送带修饰标志的鼠标移动、按下和抬起；
++3. 释放修饰键。
++
++不要依赖“先发一个 Alt，再单独点击”的松散组合。
++
++### 无坐标鼠标动作
++
++自动战斗的普通攻击可能没有显式坐标。当前处理：
++
++1. 使用当前 Quartz 光标位置；
++2. 无法读取时使用游戏窗口中心；
++3. 抬起事件沿用最近一次有效坐标。
++
++### 前台保护
++
++游戏不在前台时，macOS 输入后端应拒绝发送输入，防止误操作 ChatGPT、终端或其他
++应用。
++
++## 9. 更换分辨率或 UI 后的复校顺序
++
++1. 确认捕获到的真实帧尺寸。
++2. 确认索拉指南标题 OCR 框。
++3. 校准索拉指南、活跃行迹、素材获取三个侧栏入口。
++4. 校准素材获取左侧 6 个大类卡片。
++5. 校准右侧副本名称、按钮和纵向滚动条。
++6. 校准活跃行迹的 `N/180` OCR 区域和同行按钮。
++7. 校准大世界队伍 UI 与 F 提示。
++8. 先做只读截图验证，再测试无害页面切换。
++9. 最后才测试传送、领取或战斗。
++
++每次坐标校准都必须保存：
++
++- 分辨率；
++- 页面标题；
++- 相对坐标；
++- 对应截图；
++- 实际点击结果；
++- 是否需要 `Option/Alt`；
++- 代码与配置是否已经重启加载。
+diff --git a/docs/macos/macos-debug-session-2026-07-25.md b/docs/macos/macos-debug-session-2026-07-25.md
+new file mode 100644
+index 0000000..57c34a1
+--- /dev/null
++++ b/docs/macos/macos-debug-session-2026-07-25.md
+@@ -0,0 +1,426 @@
++# OK-WW macOS 实机移植与排错记录
++
++日期：2026-07-25
++状态：macOS 前台捕获与输入链路已跑通，自动拾取已由用户实机确认成功
++涉及项目：
++
++- `$HOME/Documents/Games/ok-script`
++- `$HOME/Documents/Games/ok-wuthering-waves`
++
++> 本文记录本轮对话中已经完成和验证的工作。总体设计仍参见
++> [`docs/macos-port-plan.md`](./macos-port-plan.md)；该方案中“尚未实机验证”的旧状态，
++> 以本文的最新实机结果为准。
++
++本轮后续专项记录：
++
++- [`material-acquisition-snapshot-2026-07-25.md`](./material-acquisition-snapshot-2026-07-25.md)：
++  当前培养目标、素材获取大类、地区入口与页面可确认状态。
++- [`macos-pitfalls-2026-07-25.md`](./macos-pitfalls-2026-07-25.md)：
++  误点击、菜单循环、窗口捕获、权限、素材等价性等实机踩坑。
++- [`game-ui-hotkeys-calibration-2026-07-25.md`](./game-ui-hotkeys-calibration-2026-07-25.md)：
++  游戏热键、界面结构、OCR 区域和 `1920 × 1080` 坐标校准。
++
++## 1. 当前结论
++
++目前已经确认以下完整链路可用：
++
++1. OK-WW GUI 可以在 macOS 启动。
++2. 可以识别原生 Mac 版《鸣潮》窗口。
++3. 可以通过 ScreenCaptureKit 连续捕获 `1920 × 1080` 游戏画面。
++4. 启动任务时可以把《鸣潮》切回前台。
++5. 可以通过 Quartz `CGEvent` 向前台游戏发送键盘和鼠标输入。
++6. 已实机验证打开、关闭“索拉指南”等操作。
++7. 已实机验证自动拾取普通大世界物品成功。
++
++macOS 输入后端目前是“前台模式”：任务执行时《鸣潮》必须位于前台。它不会向后台
++游戏窗口定向发送输入。
++
++## 2. 启动方式
++
++先启动 Mac 版《鸣潮》并进入游戏，再在终端运行：
++
++```bash
++cd "$HOME/Documents/Games/ok-wuthering-waves"
++PYTHONPATH="../ok-script:$PWD" ../ok-script/.venv313/bin/python main.py
++```
++
++代码修改后必须关闭并重新启动 OK-WW；当前 Python 进程不会自动热重载。
++
++开发模式下，本轮实际查看的日志文件是：
++
++```text
++$HOME/Documents/Games/ok-wuthering-waves/logs/ok-script.log
++```
++
++查看最新日志：
++
++```bash
++tail -n 100 "$HOME/Documents/Games/ok-wuthering-waves/logs/ok-script.log"
++```
++
++## 3. macOS 后端实现
++
++### 3.1 原生辅助程序
++
++`ok-script/ok/platform/macos/native_helper.swift` 提供：
++
++- Screen Recording 与 Accessibility 权限检查；
++- ScreenCaptureKit 窗口枚举；
++- 单帧截图；
++- 连续 BGRA 帧流；
++- 激活指定应用；
++- Quartz 键盘、鼠标、滚轮和拖动事件。
++
++`ok-script/ok/platform/macos/helper.py` 会在首次使用时调用 `swiftc` 编译辅助程序，
++默认缓存到：
++
++```text
++$HOME/Documents/Games/ok-script/cache/macos/ok-macos-helper
++```
++
++Swift 源文件更新时间晚于缓存程序时，会自动重新编译。
++
++### 3.2 窗口发现与几何
++
++`ok-script/ok/platform/macos/window.py` 实现 `MacWindow`：
++
++- 优先按应用拥有者名称识别 `Wuthering Waves` 或 `鸣潮`；
++- 保存窗口 ID、PID、bundle ID、位置和尺寸；
++- 选择当前活动、可见且面积合适的游戏窗口；
++- 处理 Retina 捕获像素到 macOS 全局 point 坐标的换算；
++- 支持将游戏应用切到前台；
++- 使用非阻塞刷新锁，防止多个线程同时运行 `list --all`。
++
++实机识别到的关键信息：
++
++```text
++device: macos
++real_hwnd: 8644
++bundle_id: com.kurogame.wutheringwaves.global
++resolution: 1920x1080
++```
++
++### 3.3 连续画面捕获
++
++`ok-script/ok/device/capture_methods/macos.py` 实现
++`MacScreenCaptureMethod`：
++
++- 使用 ScreenCaptureKit 连续流，不为每帧重新启动进程；
++- 校验帧头、宽高、每行字节数和载荷长度；
++- 去除 BGRA alpha 通道及每行 padding，输出 NumPy BGR 图像；
++- 保留最新帧供任务线程读取；
++- 健康的捕获流不再重复枚举窗口。
++
++### 3.4 前台输入
++
++`ok-script/ok/device/interaction_methods/macos.py` 实现
++`MacForegroundInteraction`：
++
++- 支持按键点击、按下和释放；
++- 支持鼠标移动、点击、按下、释放；
++- 支持滚轮和拖动；
++- 支持文本输入；
++- 开始任务时激活游戏；
++- 游戏不在前台时拒绝发送输入，避免误操作其他应用。
++
++## 4. 跨平台兼容修改
++
++为避免 macOS 导入或执行 Windows 专用 API，完成了以下处理：
++
++- `DeviceManager` 增加 macOS 设备、捕获和输入后端选择。
++- 捕获与输入模块根据 `sys.platform` 条件导入。
++- `pywin32`、`pycaw`、`PyDirectInput` 等依赖限制为 Windows 安装。
++- Windows DPI、DWM 强调色、Windows 原生事件仅在 Windows 调用。
++- Windows 全局热键仅在 Windows 注册。
++- 非 Windows 平台不显示当前仅支持 Windows 的计划任务页。
++- 截图标注字体不再强制读取 `WINDIR`，macOS 使用系统中文字体。
++- 光标位置读写增加非 Windows 实现。
++- macOS 默认关闭 OpenVINO 与 NPU OCR 参数，使用 ONNX OCR CPU 路径。
++- Windows 专用测试在非 Windows 平台显式跳过。
++- Qt `offscreen` 下会触发 `qframelesswindow` 原生崩溃的测试在 macOS 跳过。
++
++## 5. 本轮实机问题与修复
++
++### 5.1 GUI 启动时调用 Windows API
++
++症状包括：
++
++- 缺少 `WINDIR`；
++- `ctypes.windll` 在 macOS 不存在；
++- Windows DWM、全局热键和计划任务组件被无条件加载。
++
++处理：
++
++- 增加平台判断；
++- Windows 模块改为条件导入；
++- macOS 使用可用的系统字体；
++- macOS 不初始化 Windows 专用 GUI 功能。
++
++结果：OK-WW GUI 可以正常启动。
++
++### 5.2 启动任务后游戏没有自动回到前台
++
++原因：
++
++任务执行器启动前，没有统一调用当前输入后端的 `on_run()`。
++
++处理：
++
++`ok-script/ok/gui/StartController.py` 在执行器启动前调用交互后端的
++`on_run()`。对于 macOS，该调用会通过辅助程序激活《鸣潮》。
++
++成功日志：
++
++```text
++StartController:Interaction backend prepared for task execution
++```
++
++结果：任务启动时可以自动把游戏切回前台。
++
++### 5.3 `ok-macos-helper list --all` 反复超时
++
++症状：
++
++```text
++macOS window refresh failed:
++Command '[.../ok-macos-helper, list, --all]' timed out after 10 seconds
++```
++
++原因：
++
++- 捕获线程、窗口轮询线程和任务线程可能同时刷新窗口；
++- 健康捕获流也会重复执行窗口枚举；
++- 多个 ScreenCaptureKit 枚举进程并发后出现阻塞和超时。
++
++处理：
++
++- `MacWindow` 增加非阻塞 `_refresh_lock`；
++- 同一时刻只允许一个窗口枚举；
++- 健康的 ScreenCaptureKit 流直接复用，不再重复刷新窗口。
++
++结果：消除了本轮测试中的连续 `list --all` 超时。
++
++### 5.4 启动初期短暂显示未连接
++
++曾出现：
++
++```text
++Game window is not connected ScreenCaptureKit_0x0
++```
++
++或首次已经获得尺寸但尚未获得可用帧：
++
++```text
++Game window is not connected ScreenCaptureKit_1920x1080
++```
++
++这是连续捕获流启动与首帧到达之间的短暂状态。后续日志出现：
++
++```text
++capturing frame (1920, 1080)
++FeatureSet: Width and height changed from 0x0 to 1920x1080
++```
++
++即表示捕获已经建立，可以继续启动任务。
++
++### 5.5 自动拾取启用但没有发送 F
++
++日志只显示：
++
++```text
++TaskEnable task:enabled task <src.task.AutoPickTask.AutoPickTask ...>
++```
++
++却没有拾取动作。实际存在两层 UI 偏移问题。
++
++#### 第一层：F 提示搜索框过窄
++
++模板预期位置约为 `x = 1220`，实际 Mac 截图中的 F 提示约为 `x = 1179`。
++旧搜索范围约为 `x = 1214–1247`，因此匹配不到。
++
++离线检查结果：
++
++- 全画面 F 模板置信度约 `0.96`；
++- F 白色像素比例约 `0.647`；
++- 说明模板和颜色判断本身正常，问题是搜索位置。
++
++处理：
++
++`BaseWWTask.f_search_box` 的水平范围由模板附近的小范围扩展为模板宽度左右各
++3 倍。`1920 × 1080` 下的新范围为：
++
++```text
++x=1160, y=445, width=140, height=150
++```
++
++#### 第二层：大世界队伍 UI 识别失败
++
++自动拾取在寻找 F 之前会先调用 `in_team_and_world()`。Mac 截图中的角色 UI
++相对模板同时发生水平和垂直偏移：
++
++- `char_2_text`：实际约 `(1693, 366)`，置信度约 `0.926`；
++- `char_3_text`：实际约 `(1692, 494)`，置信度约 `0.929`；
++- 模板预期横坐标约为 `1738`。
++
++原默认容差只有屏幕尺寸的 `0.002`，水平方向约 4 像素，无法覆盖约 45 像素的
++偏移。结果是自动拾取每轮都在队伍状态检查处直接返回。
++
++处理：
++
++- 队伍角色 UI 的水平和垂直搜索容差调整为屏幕尺寸的 `0.03`；
++- 自动拾取真正发送按键时增加日志：
++
++```text
++pickup prompt detected, sending F
++```
++
++结果：用户已在实机确认自动拾取成功。
++
++### 5.6 `executor is paused sleep` 的含义
++
++启动时可能短暂出现：
++
++```text
++TaskExecutor:executor is paused sleep
++```
++
++本轮日志中该行之后继续加载了 FeatureSet，说明执行器已经继续运行。它不是本次
++自动拾取失败的根因；真正的根因是队伍 UI 与 F 提示的位置偏移。
++
++## 6. 主要修改文件
++
++### `ok-script`
++
++- `ok/platform/macos/native_helper.swift`
++- `ok/platform/macos/helper.py`
++- `ok/platform/macos/window.py`
++- `ok/device/capture_methods/macos.py`
++- `ok/device/interaction_methods/macos.py`
++- `ok/device/DeviceManager.py`
++- `ok/device/capture.py`
++- `ok/device/capture_methods/__init__.py`
++- `ok/device/interaction_methods/__init__.py`
++- `ok/gui/StartController.py`
++- `ok/gui/MainWindow.py`
++- `ok/gui/debug/Screenshot.py`
++- `ok/gui/debug/DebugTab.py`
++- `ok/gui/start/StartCard.py`
++- `ok/util/window.py`
++- `ok/__init__.py`
++- `requirements.txt`
++- `setup.py`
++- `tests/test_macos_backend.py`
++- `tests/test_start_controller.py`
++- 若干 Windows-only 测试的平台跳过条件
++
++### `ok-wuthering-waves`
++
++- `config.py`：增加 macOS 设备配置和 OCR 参数分流。
++- `src/task/BaseWWTask.py`：扩大 F 提示与队伍 UI 的搜索容差。
++- `src/task/AutoPickTask.py`：增加实际发送 F 的可观察日志。
++- `tests/TestFeatureSet.py`：增加 Mac UI 偏移回归测试。
++- `scripts/macos_probe.py`：权限、窗口、截图和输入探针。
++- `docs/macos-port-plan.md`：macOS 移植总体设计。
++- `docs/macos-debug-session-2026-07-25.md`：本文。
++
++## 7. 测试记录
++
++### 自动化测试
++
++`ok-script`：
++
++- macOS 窗口选择；
++- Retina 坐标换算；
++- BGRA alpha 与行 padding 处理；
++- 健康捕获流不重复枚举窗口；
++- 前台输入保护；
++- macOS 权限返回格式；
++- macOS 截图字体；
++- Windows 模块导入保护；
++- 启动执行器前激活交互后端；
++- 完整测试集通过，Windows/Qt 平台专用测试按条件跳过。
++
++`ok-wuthering-waves`：
++
++```bash
++PYTHONPATH=../ok-script:. ../ok-script/.venv313/bin/python \
++  -m unittest tests.TestFeatureSet
++```
++
++结果：
++
++```text
++Ran 3 tests
++OK
++```
++
++### 实机测试
++
++| 项目 | 结果 |
++| --- | --- |
++| 识别《鸣潮》窗口 | 通过 |
++| ScreenCaptureKit `1920 × 1080` 连续捕获 | 通过 |
++| 启动任务自动切回游戏前台 | 通过 |
++| 打开和关闭索拉指南 | 通过 |
++| 普通大世界自动拾取 | 通过 |
++| 连续窗口枚举不再超时 | 本轮通过 |
++
++## 8. 权限与探针
++
++macOS 需要向启动 OK-WW 的终端或最终应用授予：
++
++- 系统设置 → 隐私与安全性 → 屏幕与系统音频录制；
++- 系统设置 → 隐私与安全性 → 辅助功能。
++
++检查权限和窗口：
++
++```bash
++cd "$HOME/Documents/Games/ok-wuthering-waves"
++PYTHONPATH="../ok-script:$PWD" ../ok-script/.venv313/bin/python \
++  scripts/macos_probe.py
++```
++
++请求系统弹出权限提示：
++
++```bash
++PYTHONPATH="../ok-script:$PWD" ../ok-script/.venv313/bin/python \
++  scripts/macos_probe.py --prompt-permissions
++```
++
++保存单帧截图：
++
++```bash
++PYTHONPATH="../ok-script:$PWD" ../ok-script/.venv313/bin/python \
++  scripts/macos_probe.py --snapshot screenshots/macos-probe.png
++```
++
++## 9. 下一步建议测试
++
++建议按以下顺序继续：
++
++1. 自动对话：普通对话连续跳过、对话选项、退出对话。
++2. 自动登录：登录页识别、点击进入游戏、月卡弹窗。
++3. 自动战斗：方向键、技能键、鼠标按住与释放。
++4. 一次性日常任务：地图、索拉指南、传送和奖励领取。
++5. 不同分辨率：`2560 × 1440`、`1600 × 900`、`1280 × 720`。
++6. Retina 与非 Retina 外接显示器。
++7. 多显示器、不同桌面 Space、窗口被遮挡和最小化。
++8. 长时间运行，观察窗口枚举、捕获流和输入是否稳定。
++
++每次测试应记录：
++
++- 操作前游戏所在界面；
++- 是否成功自动回到前台；
++- 画面分辨率；
++- 预期动作与实际动作；
++- 对应的 `logs/ok-script.log` 片段；
++- 失败时的截图。
++
++## 10. 当前限制
++
++- 输入只能安全地发送给当前前台游戏。
++- 窗口最小化或切换到其他 Space 时，捕获和输入状态仍需继续验证。
++- macOS 原生 GUI 必须在正常登录桌面会话测试，Qt `offscreen` 不能替代。
++- 自动任务中的部分模板仍可能存在 Windows 与 Mac UI 坐标差异，需要按实机截图逐项调整。
++- 当前工作区包含多项尚未提交的修改；提交前应分别检查
++  `ok-script` 与 `ok-wuthering-waves` 的 diff，避免混入无关改动。
+diff --git a/docs/macos/macos-pitfalls-2026-07-25.md b/docs/macos/macos-pitfalls-2026-07-25.md
+new file mode 100644
+index 0000000..003677a
+--- /dev/null
++++ b/docs/macos/macos-pitfalls-2026-07-25.md
+@@ -0,0 +1,250 @@
++# OK-WW macOS 实机踩坑记录
++
++日期：2026-07-25
++适用项目：
++
++- `$HOME/Documents/Games/ok-wuthering-waves`
++- `$HOME/Documents/Games/ok-script`
++
++本文记录本轮实机调试中已经出现过的问题、根因、修复方向和必须保留的安全边界。
++
++## 1. 最严重的误操作：未验证页面就点击固定坐标
++
++### 现象
++
++- 坐标落在了错误菜单或抽卡入口。
++- 实际发生了抽卡，而不是执行预期的日常流程。
++- 菜单与大世界之间反复打开、关闭。
++
++### 根因
++
++- 旧模板在新版界面产生假阳性。
++- 在没有确认页面标题时直接使用固定坐标。
++- 把“打开过菜单”误判为“当前仍在目标页面”。
++
++### 规则
++
++- 任何坐标点击前必须先确认当前页面标题或目标行。
++- 页面验证失败时必须 fail closed：停止当前流程并保留截图，不能继续猜坐标。
++- 涉及抽卡、商城、确认按钮等高风险区域时，禁止使用未验证的固定坐标。
++
++## 2. F2 热键失效与菜单反复横跳
++
++### 现象
++
++- F2 没有打开索拉指南。
++- 程序误以为仍在大世界，连续发送 Esc 或重复开书。
++- 大世界和菜单之间来回切换。
++
++### 根因
++
++- macOS 游戏偶尔没有接收普通热键。
++- 大世界识别模板位置有偏移。
++- 旧流程没有在每次恢复动作后重新验证状态。
++
++### 当前策略
++
++1. 优先发送配置中的 `Guidebook Key`，当前为 `F2`。
++2. 热键失败时，只允许一次原子的 `Option/Alt + 点击` 索拉指南世界图标。
++3. 每次动作后重新 OCR 顶部页面标题。
++4. 不允许无限 Esc；恢复动作必须有次数上限。
++
++## 3. 索拉指南旧图标模板匹配到错误页面
++
++### 现象
++
++- `gray_book_quest` 旧模板匹配到新版“素材获取”的第三个图标。
++- 程序以为进入了活跃行迹，实际停留在其他页面。
++- 日常页面验证失败后又继续点击，形成循环。
++
++### 修复原则
++
++- 索拉指南页面使用顶部标题 OCR 验证。
++- 标题使用精确白名单：
++  - 索拉指南
++  - 活跃行迹
++  - 漂泊日志
++  - 周期挑战
++  - 素材获取
++- 不再用宽泛文本匹配替代页面身份。
++
++## 4. OCR 过宽导致地图地名被识别成索拉指南
++
++### 现象
++
++地图中的 `乘霄山` 等文字被宽泛正则误判为索拉指南标题。
++
++### 规则
++
++- 页面标题必须整行精确匹配。
++- OCR 框只覆盖左上角标题区域。
++- 地图、任务名和页面标题不能共用宽泛正则。
++
++## 5. 日常“0/180”行与“前往”按钮不能使用固定纵坐标
++
++### 现象
++
++- 活跃行迹已经打开，但程序没有继续。
++- 固定坐标点击到了错误日常任务行。
++
++### 当前策略
++
++- OCR 搜索严格格式 `N/180`。
++- 使用识别框中心计算该行的纵坐标。
++- 只点击同一行右侧的 `前往`。
++- 行坐标超出安全区间时停止，不进行坐标动作。
++
++## 6. “前往”不等于“未解锁”
++
++### 现象
++
++程序仅根据按钮文字或打开地图失败，就认为整个素材类别不可用。
++
++### 正确认知
++
++- `直接挑战`：当前可以确认入口可直接使用。
++- `前往`：会进入地图或定位流程，本身不表示已解锁或未解锁。
++- 真正的解锁判断必须在目标地图页面识别：
++  - 可用快速旅行；
++  - 灰色传送；
++  - 移除标记；
++  - 直接进入编队/挑战。
++
++未知页面状态必须停止，不能自动切换到另一个素材。
++
++## 7. 未解锁页面的 Esc 层级
++
++实机确认的恢复路径：
++
++1. 未解锁目标页面按一次 Esc，通常只退回完整地图。
++2. 再按一次 Esc，才退回大世界。
++3. 某些叠层可能需要第三次，但必须限制最大尝试次数。
++
++当前安全上限为 3 次。每次 Esc 后都要重新验证页面，不能盲发。
++
++## 8. “优先直接挑战”可能刷错素材
++
++### 现象
++
++动态字典把同一大类中的所有地区入口放在一起，再全局优先 `直接挑战`。
++
++### 实机反例
++
++凝素领域中，梦州和黎那汐塔都有“迅刀”行，但掉落材料系列与图标不同。当前培养
++目标头像标在梦州的 `陨翼云渊` 关卡行；`陨翼云渊` 是关卡名，不是材料名。不能
++因为黎那汐塔可以直接挑战就切过去。
++
++### 正确顺序
++
++1. 当前培养目标；
++2. `UP` 大类；
++3. 培养目标头像或奖励素材图标指纹；
++4. 同素材地区入口；
++5. 入口状态；
++6. 在完全同素材的集合内优先 `直接挑战`。
++
++没有同素材替代时应停止或跳过，不能刷其他材料。
++
++## 9. Daily 为什么总是进入无音清剿
++
++当前 `configs/DailyTask.json` 中：
++
++```json
++"Which to Farm": "Tacet Suppression"
++```
++
++Daily 会直接调用 `TacetTask.farm_tacet()`，随后打开 `wuyin`。这不是动态素材字典
++自动判断的结果，而是配置固定选择。
++
++当前动态字典只扫描无音清剿内部地区，不能自动判断培养目标需要模拟领域、凝素领域、
++讨伐强敌或战歌重奏。
++
++## 10. 右侧列表的滚动方式
++
++### 现象
++
++鼠标滚轮位于奖励图标行时，会横向切换奖励展示，而不是纵向滚动整个地区列表。
++
++### 规则
++
++- 纵向扫描应抓住最右侧滚动条拖动。
++- 当前滚动条横坐标约为相对位置 `x=0.973`。
++- 不要在奖励图标区域发送滚轮并假设页面已经纵向移动。
++- 每次拖动后应通过地区标题或首尾副本名确认实际滚动结果。
++
++## 11. macOS 普通模拟点击可能只移动鼠标
++
++### 现象
++
++通用电脑控制可以移动光标，但《鸣潮》不接收点击和滚动。
++
++### 当前可用方式
++
++- 使用 OK-WW 已校准的 macOS Quartz 输入后端。
++- 需要时使用原子的 `modified-click`，在一次事件中完成
++  `Option/Alt + 鼠标点击`。
++- 不要把按下修饰键和点击拆成容易失配的独立流程。
++
++## 12. Retina 坐标单位混用
++
++必须区分：
++
++- ScreenCaptureKit/OpenCV：帧像素；
++- macOS 窗口几何：point；
++- Quartz 鼠标事件：全局 point；
++- OK-WW 任务层：相对坐标。
++
++不能把 `1920 × 1080` 的帧坐标直接当成所有显示模式下的全局点。换算应使用当前
++窗口尺寸与实际捕获帧尺寸。
++
++## 13. 窗口偶尔找不到
++
++### 曾出现的原因
++
++- 首帧尚未到达，短暂显示 `0x0`。
++- 多线程同时运行 ScreenCaptureKit 窗口枚举并超时。
++- 旧进程或孤儿 helper 占用捕获链路。
++- 代码修改后旧 OK-WW 进程仍在运行，没有加载新代码。
++
++### 处理顺序
++
++1. 确认《鸣潮》已启动且窗口可见。
++2. 等待日志出现 `capturing frame (1920, 1080)`。
++3. 检查是否存在重复的 OK-WW/Python/helper 进程。
++4. 关闭旧 OK-WW 后重新启动；Python 代码没有热重载。
++5. 只清理确认属于旧实例的进程，避免宽泛 kill。
++
++## 14. macOS 权限授权后必须重启相关进程
++
++需要：
++
++- 屏幕与系统音频录制；
++- 辅助功能。
++
++用户在系统设置中开启权限后，原有 ChatGPT、终端、OK-WW 或 helper 进程可能仍然
++持有旧的 TCC 状态。应完整退出并重新启动被授权的应用或启动链路。
++
++权限提示不能被当成任务页面，也不能在权限未生效时继续发送坐标。
++
++## 15. 自动战斗与无坐标鼠标事件
++
++自动战斗会调用无坐标的 `click()` 或 `mouse_down()`。旧实现可能使用无效的
++`(-1, -1)`，导致普通攻击没有落到游戏。
++
++当前 macOS 后端的处理顺序：
++
++1. 优先使用当前 Quartz 光标位置；
++2. 若不可用，使用游戏窗口中心；
++3. 鼠标抬起保留最后一次有效位置。
++
++自动战斗是否完整可用仍需要按角色、技能和战斗场景继续实机验证，不能仅凭“按了一次
++普通攻击”就判定全部流程通过。
++
++## 16. 当前安全边界
++
++- OK-WW 输入只能在《鸣潮》位于前台时发送。
++- 页面身份未知时停止。
++- 不在未验证页面点击确认、抽卡、商城或奖励坐标。
++- 不因为任务难以恢复就无限发送 Esc。
++- 不因为某个入口可直接挑战就切换到其他材料。
++- 当前工作区含有未提交修改，后续改动应避免覆盖或回滚用户现有内容。
+diff --git a/docs/macos/macos-port-plan.md b/docs/macos/macos-port-plan.md
+new file mode 100644
+index 0000000..2f12d3d
+--- /dev/null
++++ b/docs/macos/macos-port-plan.md
+@@ -0,0 +1,214 @@
++# OK-WW macOS 原生版移植方案
++
++状态：前台 MVP 后端已落地，等待有《鸣潮》Mac 客户端和权限的机器做实机验收
++基线日期：2026-07-25
++上游基线：
++
++- `ok-script`：`d2d2b7de463bfca29d924bb35e6364132d031b64`（2026-07-24）
++- `ok-wuthering-waves`：`ce17834066408cbd80eca5da8cf1290b36ceeab9`（2026-07-24）
++
++## 1. 经核查后的结论
++
++移植到 Mac 原生版《鸣潮》是可行的，但 Windows 后端不能直接复用。正确边界是：
++
++> 保留任务状态机、模板匹配、OCR 后处理和大部分 GUI；为 `ok-script` 增加 macOS 窗口、捕获、权限及前台输入后端。
++
++《鸣潮》App Store 页面明确列出 Mac 版本，要求 macOS 12.0 及 Apple M1 或更新芯片，因此本方案直接控制原生客户端，不涉及 Wine/CrossOver。
++
++原分析的主结论成立，但有三项需要更精确：
++
++1. “可复用约 80%”只能作为规划假设，必须等低风险任务与战斗任务回归后再给出实测比例。
++2. ScreenCaptureKit 可对独立窗口建立内容过滤器，但不等于游戏在最小化、其他 Space 或显示器休眠时仍持续渲染；这些状态必须逐项实测。
++3. Quartz `CGEvent` 是系统输入事件，不是 macOS 版 `PostMessage`。MVP 只承诺激活游戏后的前台输入，不承诺定向后台输入。
++
++## 2. 现有阻塞点
++
++原框架存在以下 Windows 绑定：
++
++- `ok.util.window` 顶层导入 `win32api`、`win32gui`、`win32process` 并加载 `user32`；
++- 捕获包初始化时无条件导入 WGC、BitBlt、DXGI；
++- 输入包初始化时无条件导入 `win32con`、`pydirectinput` 和 PostMessage 实现；
++- `DeviceManager` 把 PC 游戏等同于 Windows 设备；
++- 单实例、启动、管理员检测、阻止休眠和依赖声明均以 Windows 为默认；
++- OK-WW 配置写死 Windows 可执行文件、`UnrealWindow`、PostMessage、WGC 和 BitBlt；
++- OCR 配置无条件启用 OpenVINO/NPU。
++
++## 3. MVP 架构
++
++```text
++OK-WW task / scene / OCR / template matching
++                    │
++              ok-script API
++         next_frame / click / send_key
++                    │
++       ┌────────────┴────────────┐
++       │                         │
++MacScreenCaptureMethod   MacForegroundInteraction
++       │                         │
++       └────────────┬────────────┘
++                    │
++          native_helper.swift
++      ┌─────────────┼──────────────┐
++      │             │              │
++SCShareableContent  SCStream   Quartz CGEvent
++SCWindow/filter     BGRA流      前台键鼠事件
++```
++
++采用小型 Swift 辅助程序，原因是它能直接管理 ScreenCaptureKit 异步流、`CMSampleBuffer` 生命周期和系统权限。Python 与辅助程序之间使用定长帧头加 BGRA 像素流；Python 保留最新帧并转换为 NumPy BGR。
++
++辅助程序源码随 Python 包分发，开发模式下首次使用 `swiftc` 编译。正式打包时应预编译、签名，并通过 `OK_MACOS_HELPER` 指定已签名可执行文件，避免终端与临时二进制分别出现在隐私权限列表。
++
++## 4. Retina 坐标约定
++
++所有层必须明确单位：
++
++- `SCWindow.frame`：全局屏幕空间中的 point；
++- ScreenCaptureKit 帧：pixel；
++- OpenCV/模板坐标：frame pixel；
++- Quartz 鼠标事件：全局 point。
++
++点击换算：
++
++```text
++global_point_x = window_point_x + frame_x × window_point_width / frame_pixel_width
++global_point_y = window_point_y + frame_y × window_point_height / frame_pixel_height
++```
++
++不得把 `backingScaleFactor` 固定写成 2；跨显示器、缩放显示模式和未来硬件都需要使用实际窗口与帧尺寸求比例。
++
++## 5. 权限与安全边界
++
++首次运行需要：
++
++- “屏幕与系统音频录制”：窗口枚举、截图和连续抓帧；
++- “辅助功能”：合成键盘和鼠标事件。
++
++辅助程序提供权限预检和可选系统提示。用户授权后通常需要重启终端或打包后的应用。
++
++当前实现坚持以下边界：
++
++- 游戏不在前台时跳过自动输入；
++- 不尝试绕过 macOS TCC；
++- 不声称支持最小化挂机；
++- 不访问游戏内存，不注入游戏进程；
++- 保留项目原有的封号风险警告。
++
++## 6. 分阶段验收
++
++### 阶段 A：技术探针
++
++运行：
++
++```bash
++python scripts/macos_probe.py --prompt-permissions
++python scripts/macos_probe.py --snapshot /tmp/ok-ww-macos.png
++python scripts/macos_probe.py --key f2
++```
++
++通过条件：
++
++- 权限状态准确；
++- 能识别游戏的 `SCWindow`、PID、Bundle ID 和 point 几何；
++- PNG 内容正确，无黑帧、裁边或色序错误；
++- 前台游戏能收到一个无害按键；
++- 指定相对 point 后点击位置正确。
++
++### 阶段 B：框架接入
++
++通过条件：
++
++- macOS 导入链不再加载 pywin32/WinDLL；
++- Debug 页面连续显示 ScreenCaptureKit 画面；
++- 捕获帧为 BGR NumPy 数组；
++- Retina 与非整数缩放显示器上点击误差不超过 1 个逻辑 point；
++- 游戏失焦时输入被拒绝，重新激活后恢复。
++
++### 阶段 C：低风险任务
++
++依次验证：
++
++1. 登录画面和主界面识别；
++2. 手册、背包、奖励和菜单导航；
++3. 月卡与签到检测；
++4. 短流程日常任务。
++
++每项记录成功率、平均帧率、捕获延迟、误点击次数和 OCR 耗时。
++
++### 阶段 D：连续输入和战斗
++
++重点验证：
++
++- `key_down` / `key_up` 配对；
++- 角色切换、技能、闪避和连续移动；
++- 相对视角移动是否需要独立的 mouse-delta 后端；
++- 60/120 Hz 游戏帧率下 30 fps 自动化捕获是否足够；
++- App Store 版客户端是否过滤合成输入。
++
++### 阶段 E：后台能力实验
++
++抓帧和输入分别记录结果：
++
++| 状态 | 抓帧 | 输入 | 是否继续渲染 |
++| --- | --- | --- | --- |
++| 工具窗口覆盖 | 待测 | 待测 | 待测 |
++| 其他窗口部分遮挡 | 待测 | 不承诺 | 待测 |
++| 游戏失焦 | 待测 | MVP 禁止 | 待测 |
++| 其他 Space | 待测 | 不承诺 | 待测 |
++| 最小化 | 待测 | 不承诺 | 待测 |
++| 显示器休眠 | 不作为支持目标 | 不支持 | 不承诺 |
++
++只有实测证据充分时才升级产品承诺。
++
++## 7. OCR 与 Apple Silicon
++
++macOS 默认关闭 OpenVINO/NPU 参数，沿用 `onnxocr` CPU 路径。验收时记录：
++
++- 模型能否在 arm64 Python 环境安装；
++- 首次初始化时间和单次 OCR 延迟；
++- 是否存在 x86_64-only wheel；
++- RapidOCR/ONNX Runtime 是否比当前包更易部署。
++
++Core ML OCR 不是 MVP 必需项；只有 CPU OCR 成为明确瓶颈时再投入。
++
++## 8. 打包与维护
++
++正式发布前还需要：
++
++- 将 Swift helper 作为 arm64（必要时 universal2）构建产物；
++- 对主应用和 helper 使用一致的 Developer ID 签名；
++- 配置 hardened runtime、notarization 与隐私用途说明；
++- 将 macOS 修改保持在独立平台目录；
++- 为 Windows 导入与现有捕获方式保留回归测试；
++- 定期 rebase 上游，避免在任务层形成平台分叉。
++
++## 9. 当前完成度与未验证项
++
++已完成：
++
++- Windows/macOS 原生模块条件导入；
++- ScreenCaptureKit 窗口枚举、单帧 PNG 和连续 BGRA 流；
++- NumPy BGR 捕获后端；
++- 前台激活、键盘、鼠标、滚轮和拖动；
++- Retina frame-pixel → global-point 换算；
++- 权限探针；
++- OK-WW macOS 配置与 OCR 参数分流；
++- Windows-only 依赖标记。
++
++当前开发机未安装《鸣潮》，且 Screen Recording/Accessibility 均未授权。因此完成的是“可编译、可测试的后端 MVP”，不是“已证明全部任务能在真机完成”。下一道门槛是阶段 A 的实机验收。
++
++自动化测试已覆盖窗口选择、Retina 坐标换算、BGRA 行填充处理、前台输入保护和现有可移植测试。Qt 的 `offscreen` 平台并不提供真实 `NSView`，`qframelesswindow` 在该模式下会崩溃，因此本轮没有把 offscreen GUI 启动当作 macOS 原生 GUI 的有效验收；GUI 仍需在正常登录会话中人工启动并观察。
++
++## 10. 主要依据
++
++- Apple：ScreenCaptureKit 可枚举并过滤单个 `SCWindow`，并以 `SCStream` 提供帧流：
++  <https://developer.apple.com/documentation/screencapturekit/capturing-screen-content-in-macos>
++- Apple：`SCScreenshotManager.captureImage` 可用内容过滤器抓取单帧：
++  <https://developer.apple.com/documentation/screencapturekit/scscreenshotmanager/captureimage(contentfilter:configuration:)>
++- Apple：Quartz Event Services 提供合成并投递系统键鼠事件的 API：
++  <https://developer.apple.com/documentation/coregraphics/quartz-event-services>
++- Apple：屏幕录制权限说明：
++  <https://support.apple.com/guide/mac-help/control-access-screen-system-audio-recording-mchld6aa7d23/mac>
++- Apple：辅助功能控制权限说明：
++  <https://support.apple.com/guide/mac-help/allow-accessibility-apps-to-access-your-mac-mh43185/mac>
++- App Store：《鸣潮》列出 Mac、macOS 12.0+、Apple M1+：
++  <https://apps.apple.com/us/app/wuthering-waves/id6475033368?platform=mac>
+diff --git "a/docs/macos/\344\275\277\347\224\250\350\257\264\346\230\216.md" "b/docs/macos/\344\275\277\347\224\250\350\257\264\346\230\216.md"
+new file mode 100644
+index 0000000..52a1b29
+--- /dev/null
++++ "b/docs/macos/\344\275\277\347\224\250\350\257\264\346\230\216.md"
+@@ -0,0 +1,117 @@
++# OK-WW macOS 使用说明（刷声骸）
++
++本页是 Mac 原生客户端（App Store《鸣潮》）上使用 OK-WW 自动刷声骸的操作手册。
++安装目录：`~/Desktop/okww-mac`（官方要求纯英文路径，不要放到含中文/空格的目录）。
++
++---
++
++## 1. 一次性准备：授予两项权限
++
++macOS 的自动化需要两个 TCC 权限，**授权后必须完整退出并重启终端**（权限不会热生效）：
++
++1. **屏幕与系统音频录制** —— 用于窗口枚举与抓帧
++   「系统设置 → 隐私与安全性 → 屏幕与系统音频录制」→ 勾选你用来启动 OK-WW 的**终端**（Terminal / iTerm）
++2. **辅助功能** —— 用于合成键鼠
++   「系统设置 → 隐私与安全性 → 辅助功能」→ 勾选同一个终端
++
++> 若热键 F9 不生效，可再授予「输入监控」；未授予时角落急停仍然可用。
++
++---
++
++## 2. 游戏设置（只做一次）
++
++| 项目 | 建议 | 原因 |
++|---|---|---|
++| 语言 | 简体中文 | 模板与 OCR 都按简中制作（当前已是 `zh-Hans`） |
++| 显示模式 | **窗口化 + 16:9（1600×900 / 1920×1080）** | 模板按 16:9 标定；16:9 窗口化时零换算、最稳 |
++| 帧率 | 60 FPS 或更高 | 战斗识别依赖稳定帧率 |
++| 鼠标 | 不要开「鼠标加速/指针加速」 | 影响点击落点 |
++
++如果不想改显示模式，也可以直接跑：程序会用「画布模式」自动适配当前窗口
++（见 §5），但 16:9 窗口化始终是最省事、最稳的选择。
++
++---
++
++## 3. 每次使用
++
++1. 启动《鸣潮》，**进入大世界**（不是登录界面）
++2. 双击 `~/Desktop/okww-mac/启动 OKWW.command`
++   - 它会先跑自检：权限 / helper / 窗口 / 抓帧 / 画布 / 输入 / 性能
++   - 出现 ❌ 时按提示处理后再双击一次
++3. 自检全绿后 GUI 自动打开，在任务列表里选 **🌀 Farm 4C Echo**，点 **Start**
++   - 点 Start 后程序会自动把游戏切到前台（这是必须的，见 §6）
++4. 想停下来：按 **F9**（暂停/继续），或把**鼠标甩到屏幕左上角**（急停）
++   - 也可以在 GUI 里点 Pause（需要先把游戏切出去，切换后任务会自动切回来）
++
++### 刷声骸推荐参数（Farm 4C Echo）
++
++| 参数 | 建议值 | 说明 |
++|---|---|---|
++| Teleport to Boss | 先选 `No`（手动站在 boss 前） | 调试期最省事；跑通后再开传送 |
++| Boss Level | 80 | 公认掉落声骸的最低档 |
++| Echo Pickup Method | `Walk` → 不行换 `Run in Circle` → 再不行 `Yolo` | Yolo 需要 `assets/echo_model/echo.onnx`（见故障排查 6） |
++| Switch to Healer before and after Combat | True | 减少死亡导致的流程中断 |
++| Use Liberation | True | 提速 |
++| Repeat Farm Count | 先设 10 | 小步验证，稳定后再调到 10000 |
++
++---
++
++## 4. 自检与诊断
++
++```bash
++cd ~/Desktop/okww-mac/ok-ww
++../.venv/bin/python scripts/macos_doctor.py            # 完整自检
++../.venv/bin/python scripts/macos_doctor.py --snapshot /tmp/okww.png   # 存一张当前帧核对画面
++../.venv/bin/python scripts/macos_doctor.py --input    # 主动往游戏发几个按键/点击（确认游戏真的响应）
++../.venv/bin/python scripts/macos_doctor.py --perf     # 识别性能基准
++../.venv/bin/python scripts/macos_device_check.py --tasks   # 不需要权限的设备链路检查
++```
++
++日志：`ok-ww/logs/ok-script.log`、`ok-ww/logs/ok-ww.log`；截图：`ok-ww/screenshots/`。
++
++---
++
++## 5. 画布模式（16:9 适配）
++
++Mac 内建屏常见是 16:10.3（本机 3456×2234），而模板按 16:9 制作。程序会把捕获画面映射成
++16:9 画布，规则在 `ok-ww/config.py` 的 `macos.canvas`：
++
++| 值 | 行为 | 适用 |
++|---|---|---|
++| `auto`（默认） | 连续 3 帧检测到上下黑边 → 裁掉黑边；否则左右补黑边凑成 16:9 | 推荐 |
++| `crop_bars` | 强制裁掉上下黑边 | 游戏内部按 16:9 letterbox（画面上下有黑边） |
++| `pad_16_9` | 强制左右补边到 16:9 | 游戏铺满整个 16:10 窗口 |
++| `none` | 不做任何映射 | 已经是 16:9 窗口化 |
++
++其它可调项：`macos.fps`（默认 30）、`macos.capture_scale`（`1.0`＝按 point 抓帧，性能优先；
++`2.0`＝Retina 原生像素）、`macos.auto_focus`、`macos.stop_hotkey`、`macos.corner_failsafe`。
++
++---
++
++## 6. 已知限制（务必先接受）
++
++1. **必须全程前台**：macOS 没有 `PostMessage` 等价物，合成输入只发给前台应用。
++   任务运行时这台 Mac 基本不能做别的事；一旦切走，程序会在 2 秒内把游戏抢回前台。
++2. **不能后台/最小化挂机**，也不支持显示器休眠期间运行。
++3. **没有自动静音**（那是 Windows Core Audio 的功能）。
++4. 刷 4C 声骸是长循环，游戏独占前台时间会很长；长时间运行建议先小步验证。
++5. 使用自动化工具**存在封号风险**（项目自身声明）。请自行评估。
++
++---
++
++## 7. 目录结构
++
++```
++~/Desktop/okww-mac/
++├── 启动 OKWW.command        双击启动（自检 → GUI）
++├── .okww-env                记录使用的 Python 解释器
++├── .venv -> 源工作区的 venv（应用 --with-venv 安装则为本目录内的独立 venv）
++├── ok-script/               框架（含 macOS 原生后端）
++└── ok-ww/                   应用（config.py 的 macos 块在这里）
++    ├── cache/macos/ok-macos-helper   预编译的 Swift 辅助程序
++    ├── logs/  screenshots/
++    └── scripts/macos_doctor.py  install_macos.sh  macos_device_check.py
++```
++
++代码更新后重新安装：`bash ok-ww/scripts/install_macos.sh`（会覆盖 ok-script / ok-ww）。
++想彻底脱离源目录：`bash ok-ww/scripts/install_macos.sh --with-venv`（多占约 1.5G）。
+diff --git "a/docs/macos/\346\225\205\351\232\234\346\216\222\346\237\245.md" "b/docs/macos/\346\225\205\351\232\234\346\216\222\346\237\245.md"
+new file mode 100644
+index 0000000..d2654a5
+--- /dev/null
++++ "b/docs/macos/\346\225\205\351\232\234\346\216\222\346\237\245.md"
+@@ -0,0 +1,95 @@
++# OK-WW macOS 故障排查
++
++先跑自检，它会直接告诉你卡在哪一步：
++
++```bash
++cd ~/Desktop/okww-mac/ok-ww
++../.venv/bin/python scripts/macos_doctor.py --snapshot /tmp/okww.png
++```
++
++---
++
++## 1. 自检说「屏幕与系统音频录制 / 辅助功能 未授权」
++
++- 系统设置 → 隐私与安全性 → 对应项目 → 勾选**你启动 OK-WW 的终端**
++- **必须完整退出终端再打开**（`Cmd+Q`，不是关窗口），TCC 不热生效
++- 从 Finder 双击 `.command` 时，权限记在 `Terminal.app` 名下；用 iTerm 启动就勾 iTerm
++- 用 `tccutil reset ScreenCapture com.apple.Terminal` 可重置后重新授权
++
++## 2. 找不到《鸣潮》窗口
++
++- 游戏要**已经在运行且窗口存在**（登录界面也算，但抓帧内容会不同）
++- 确认客户端是国服：`config.py` 的 `macos.bundle_id` 必须是 `com.kurogame.mingchao`
++  （国际服/Steam 版是 `com.kurogame.wutheringwaves.global`）
++- 自检会列出当前所有前台窗口，找不到就说明游戏真的没开或被别的 Space 藏起来了
++
++## 3. 抓帧失败 / 8 秒收不到帧
++
++- 屏幕录制权限没真正生效（见 1），或游戏被最小化
++- 看 `logs/ok-script.log` 里 `ScreenCaptureKit frame stalled` 的频率；
++  频繁重启流通常是权限或窗口在另一个 Space
++- 切换显示器/分辨率后需要重启 OK-WW（画布几何会重新锁定）
++
++## 4. 任务跑起来但游戏没反应（最常见的坑）
++
++按顺序检查：
++
++1. **游戏不是前台**：日志里出现 `macOS input skipped because the game is not foreground`
++   就会被自动置前拦截。若日志里这类记录很多，说明抢焦点失败：
++   - 确认 `macos.auto_focus: True`
++   - 确认游戏窗口是普通窗口（不是占满全屏的独立 Space/全屏模式）
++2. **合成输入被游戏忽略**：跑 `scripts/macos_doctor.py --input`，看游戏里是否真的
++   打开了背包/地图。没反应说明游戏不接受合成事件，需要换方案（先用窗口化模式再试）
++3. **F9 无效**：授予「输入监控」，或用鼠标甩到左上角急停
++
++## 5. 画布不是 16:9 / 识别率低 / 点偏
++
++- 自检会打印 `画布决策: mode=... 原始 ... → 画布 ...`
++- 画布不是 16:9 → 把 `macos.canvas` 从 `auto` 改成 `crop_bars` 或 `pad_16_9`
++- 点击偏：先确认 `--snapshot` 的图像和实际画面一致（有无色差/裁切），
++  再确认游戏鼠标加速已关闭
++- 最省事的解法始终是：游戏改成 **16:9 窗口化**（1600×900 / 1920×1080），
++  让 `canvas` 自动变成 `none`
++
++## 6. Echo Pickup Method 选 Yolo 报「模型缺失」
++
++`assets/echo_model/echo.onnx` 约 75MB，从上游仓库拉取：
++
++```bash
++cd ~/Desktop/okww-mac/ok-ww
++git lfs pull --include="assets/echo_model/echo.onnx"   # 需要 git-lfs
++# 或者直接从上游 Release 包中取出该文件
++```
++
++没有它也能刷：把拾取方式改成 `Walk` 或 `Run in Circle`。
++
++## 7. 卡住不动 / 日志停在某个动作
++
++- 先按 F9 暂停，看 `logs/ok-script.log` 最后一段
++- 常见原因：网络波动导致场景识别超时（任务自身会重试 3 次后报错停下并截图）
++- 卡在「等待进入战斗」通常是 boss 已被别人击杀或角色死亡，任务会走复活流程
++- 连续失败后任务会停下并保存截图到 `screenshots/`，把该截图和日志一起看
++
++## 8. 性能不够（帧率低、识别慢）
++
++- `macos.capture_scale` 保持 `1.0`（Retina 原生 2.0 会让模板匹配成本 ×4）
++- YOLO 已默认走 CoreML（实测 39.8ms → 20ms/帧）；OCR 单次约 40ms，属正常范围
++- 关掉游戏内的动态模糊/景深，把游戏分辨率降到 1600×900
++- `macos.fps` 可试 45/60，但若 CPU 打满反而更慢
++
++## 9. 安装/环境问题
++
++- **安装路径必须是纯英文无空格**（自检会提醒）。用 `scripts/install_macos.sh` 安装到
++  `~/Desktop/okww-mac` 即可
++- 自检报「helper 本次是现编译的」：`swiftc` 冷编译要 1~2 分钟，之后会走缓存；
++  可把 `OK_MACOS_HELPER` 指向固定路径避免重编
++- 提示缺 `xcode-select`：`xcode-select --install`
++- 双击 `.command` 提示「无法打开，因为来自身份不明的开发者」：
++  右键 → 打开，或在「隐私与安全性」里点「仍要打开」
++
++## 10. 提交问题前请附上
++
++1. `scripts/macos_doctor.py` 的完整输出
++2. `logs/ok-script.log` 与 `logs/ok-ww.log` 的末尾 100 行
++3. 游戏设置截图（显示模式/分辨率/帧率）
++4. 复现步骤：哪个任务、哪个参数、跑到哪一步断的
+diff --git a/scripts/install_macos.sh b/scripts/install_macos.sh
+new file mode 100755
+index 0000000..051b624
+--- /dev/null
++++ b/scripts/install_macos.sh
+@@ -0,0 +1,107 @@
++#!/bin/bash
++# 把 OK-WW 安装到一个“纯英文无空格”的目录（官方要求），并生成双击启动器。
++#
++#   bash scripts/install_macos.sh                 # 默认安装到 ~/Desktop/okww-mac
++#   bash scripts/install_macos.sh ~/ok-ww-mac     # 指定目录
++#   bash scripts/install_macos.sh --with-venv     # 额外复制一份独立 venv（约 1.5G，脱离源目录）
++#
++# 安装内容：ok-script/ + ok-ww/ 的当前工作树（含本地 macOS 改动）、预编译的
++# Swift 辅助程序、启动器。默认用软链接指向源工作区的 .venv（不占额外空间）；
++# 加 --with-venv 则复制一份独立 venv，之后可以删除源目录。
++
++set -euo pipefail
++
++WITH_VENV=0
++ARGS=()
++for arg in "$@"; do
++  case "$arg" in
++    --with-venv) WITH_VENV=1 ;;
++    *) ARGS+=("$arg") ;;
++  esac
++done
++
++SOURCE_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"   # 仓库根目录（含 ok-script/ ok-ww/）
++TARGET="${ARGS[0]:-$HOME/Desktop/okww-mac}"
++
++if [ ! -d "$SOURCE_ROOT/ok-ww" ] || [ ! -d "$SOURCE_ROOT/ok-script" ]; then
++  echo "❌ 找不到 ok-ww / ok-script，请从仓库的 ok-ww/scripts/ 目录运行本脚本" >&2
++  exit 1
++fi
++
++PY="${OKWW_PYTHON:-}"
++if [ -z "$PY" ]; then
++  for candidate in "$SOURCE_ROOT/.venv/bin/python" "$SOURCE_ROOT/../.venv/bin/python"; do
++    if [ -x "$candidate" ]; then PY="$candidate"; break; fi
++  done
++fi
++if [ -z "$PY" ] || [ ! -x "$PY" ]; then
++  echo "❌ 找不到 .venv/bin/python。请先按 README 建好虚拟环境。" >&2
++  exit 1
++fi
++PY="$(cd "$(dirname "$PY")" && pwd)/$(basename "$PY")"
++SOURCE_VENV="$(cd "$(dirname "$PY")/.." && pwd)"
++
++case "$TARGET" in
++  *[!\ -~]*) echo "⚠️  目标目录含非 ASCII 字符：$TARGET —— OK-WW 官方要求英文目录" ;;
++esac
++
++echo "源目录  : $SOURCE_ROOT"
++echo "安装到  : $TARGET"
++echo "解释器  : $PY"
++echo
++
++mkdir -p "$TARGET"
++
++RSYNC_EXCLUDES=(
++  --exclude '.git/' --exclude '__pycache__/' --exclude '*.pyc'
++  --exclude 'logs/' --exclude 'screenshots/' --exclude 'cache/onnxruntime/'
++  --exclude 'tests/images/' --exclude '.venv/' --exclude 'configs/'
++)
++
++echo "→ 同步 ok-script"
++rsync -a --delete "${RSYNC_EXCLUDES[@]}" "$SOURCE_ROOT/ok-script/" "$TARGET/ok-script/"
++
++echo "→ 同步 ok-ww"
++rsync -a --delete "${RSYNC_EXCLUDES[@]}" "$SOURCE_ROOT/ok-ww/" "$TARGET/ok-ww/"
++
++echo "→ 安装启动器"
++cp "$SOURCE_ROOT/启动 OKWW.command" "$TARGET/启动 OKWW.command" 2>/dev/null || \
++  cp "$SOURCE_ROOT/ok-ww/scripts/launch_okww.command" "$TARGET/启动 OKWW.command"
++chmod +x "$TARGET/启动 OKWW.command"
++
++echo "→ 准备 Python 环境"
++if [ "$WITH_VENV" -eq 1 ]; then
++  rm -rf "$TARGET/.venv"
++  cp -a "$SOURCE_VENV" "$TARGET/.venv"
++  PY="$TARGET/.venv/bin/python"
++else
++  # 软链接而不是复制：路径里的空格/中文都不会被打进任何配置
++  ln -sfn "$SOURCE_VENV" "$TARGET/.venv"
++fi
++cat > "$TARGET/.okww-env" <<EOF
++# 由 install_macos.sh 生成：本安装使用的 Python 解释器
++# 路径可能含空格，赋值必须带引号，否则 source 会被拆词
++OKWW_PYTHON="$PY"
++EOF
++
++echo "→ 预编译 Swift 辅助程序"
++mkdir -p "$TARGET/ok-ww/cache/macos"
++if [ -x "$SOURCE_ROOT/ok-ww/cache/macos/ok-macos-helper" ]; then
++  cp "$SOURCE_ROOT/ok-ww/cache/macos/ok-macos-helper" "$TARGET/ok-ww/cache/macos/ok-macos-helper"
++else
++  ( cd "$TARGET/ok-ww" && PYTHONPATH="$TARGET/ok-script:$TARGET/ok-ww" "$PY" - <<'PY' )
++from ok.platform.macos.helper import MacOSHelper
++print("helper:", MacOSHelper().executable)
++PY
++fi
++
++echo "→ 首次自检"
++( cd "$TARGET/ok-ww" && PYTHONPATH="$TARGET/ok-script:$TARGET/ok-ww" "$PY" scripts/macos_doctor.py ) || true
++
++cat <<EOF
++
++安装完成：$TARGET
++双击启动：$TARGET/启动 OKWW.command
++
++后续更新代码后，重新运行本脚本即可（rsync 会覆盖 ok-script / ok-ww）。
++EOF
+diff --git a/scripts/launch_okww.command b/scripts/launch_okww.command
+new file mode 100755
+index 0000000..a72649f
+--- /dev/null
++++ b/scripts/launch_okww.command
+@@ -0,0 +1,50 @@
++#!/bin/bash
++# 启动 OK-WW（macOS）
++# 双击即可：先跑自检（权限 / 窗口 / 抓帧 / 输入），全绿后启动 GUI。
++# 放在仓库根目录（与 ok-script/、ok-ww/ 同级），安装版与开发版都用这一个文件。
++
++set -u
++cd "$(dirname "$0")" || exit 1
++
++if [ -f .okww-env ]; then
++  # 安装版把解释器路径记录在这里
++  # shellcheck disable=SC1091
++  . ./.okww-env
++fi
++
++PY="${OKWW_PYTHON:-}"
++if [ -z "$PY" ]; then
++  for candidate in ./.venv/bin/python ../.venv/bin/python "$HOME/.okww-venv/bin/python"; do
++    if [ -x "$candidate" ]; then
++      PY="$candidate"
++      break
++    fi
++  done
++fi
++
++if [ -z "$PY" ] || [ ! -x "$PY" ]; then
++  echo "❌ 找不到 Python 环境（.venv）。"
++  echo "   请先执行： bash scripts/install_macos.sh  （或按 README 里的步骤建好 venv）"
++  read -n 1 -s -r -p "按任意键退出..."
++  exit 1
++fi
++
++export PYTHONPATH="$(pwd)/ok-script:$(pwd)/ok-ww"
++export OK_MACOS_HELPER="${OK_MACOS_HELPER:-$(pwd)/ok-ww/cache/macos/ok-macos-helper}"
++
++cd ok-ww || exit 1
++
++echo "======================= 自检 ======================="
++"$PY" scripts/macos_doctor.py
++status=$?
++if [ "$status" -ne 0 ]; then
++  echo
++  echo "自检未通过：请先处理上面 ❌ 的项目，再重新双击本文件。"
++  read -n 1 -s -r -p "按任意键退出..."
++  exit "$status"
++fi
++
++echo
++echo "===================== 启动 OK-WW ====================="
++echo "提示：任务运行期间游戏必须保持前台；F9 停止/继续，鼠标甩到屏幕左上角可急停。"
++exec "$PY" main.py
+diff --git a/scripts/macos_device_check.py b/scripts/macos_device_check.py
+new file mode 100644
+index 0000000..7e5bc8e
+--- /dev/null
++++ b/scripts/macos_device_check.py
+@@ -0,0 +1,113 @@
++#!/usr/bin/env python3
++"""Verify the ok-ww macOS device chain without granting TCC permissions.
++
++Checks:
++  1. DeviceManager selects the macOS device path (ScreenCaptureKit + MacForeground)
++  2. the configured capture_scale / fps reach the capture backend
++  3. the ScreenCaptureKit stream command that would be spawned
++  4. every task registered in config imports on this platform
++
++Run from the ok-ww checkout:
++    PYTHONPATH="../ok-script:$PWD" ../.venv/bin/python scripts/macos_device_check.py
++"""
++
++from __future__ import annotations
++
++import argparse
++import importlib
++import json
++import sys
++import time
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parents[2]
++if str(ROOT / "ok-script") not in sys.path:
++    sys.path.insert(0, str(ROOT / "ok-script"))
++
++from ok.util.handler import ExitEvent  # noqa: E402
++
++
++def main() -> int:
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument(
++        "--tasks",
++        action="store_true",
++        help="also import every task registered in config.py",
++    )
++    args = parser.parse_args()
++
++    from config import config as app_config
++    from ok.device.DeviceManager import DeviceManager
++
++    macos = app_config.get("macos")
++    if not macos:
++        print("config.py has no 'macos' block; the macOS device path is disabled.")
++        return 2
++
++    exit_event = ExitEvent()
++    started = time.perf_counter()
++    device_manager = DeviceManager(app_config, exit_event=exit_event)
++    report = {
++        "device_manager_init_s": round(time.perf_counter() - started, 2),
++        "macos_config": macos,
++        "capture_backend": type(device_manager.capture_method).__name__,
++        "capture_fps": getattr(device_manager.capture_method, "fps", None),
++        "capture_scale": getattr(device_manager.capture_method, "capture_scale", None),
++        "interaction_backend": type(device_manager.interaction).__name__
++        if device_manager.interaction
++        else None,
++        "window_tracker": str(device_manager.hwnd_window),
++    }
++
++    window = device_manager.hwnd_window
++    if window is not None:
++        try:
++            window.do_update_window_size()
++        except Exception as error:  # noqa: BLE001 - reported below
++            report["window_refresh_error"] = f"{type(error).__name__}: {error}"
++        report["window_found"] = bool(window.window_id)
++        report["window_geometry"] = (
++            f"{window.width}x{window.height} points @ ({window.x}, {window.y})"
++            if window.window_id
++            else None
++        )
++        capture = device_manager.capture_method
++        if window.window_id and capture is not None:
++            stream_fps = capture.fps
++            command = capture.helper.command("stream", window.window_id, stream_fps)
++            if capture.capture_scale > 0:
++                command.append(f"{capture.capture_scale:g}")
++            report["stream_command"] = " ".join(
++                Path(part).name if part == command[0] else str(part) for part in command
++            )
++
++    if args.tasks:
++        failures = []
++        for entry in (*app_config["onetime_tasks"], *app_config["trigger_tasks"]):
++            try:
++                importlib.import_module(entry[0])
++            except Exception as error:  # noqa: BLE001
++                failures.append(f"{entry[1]}: {type(error).__name__}: {error}")
++        report["task_import_failures"] = failures
++        report["registered_tasks"] = [
++            entry[1]
++            for entry in (*app_config["onetime_tasks"], *app_config["trigger_tasks"])
++        ]
++
++    print(json.dumps(report, ensure_ascii=False, indent=2))
++
++    # DeviceManager spawns non-daemon worker threads (window polling, handler);
++    # without releasing them the interpreter hangs in threading._shutdown.
++    try:
++        device_manager.close()
++    except Exception:  # noqa: BLE001 - teardown must not mask the report
++        pass
++    window = device_manager.hwnd_window
++    if window is not None:
++        window.stop()
++    exit_event.set()
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/scripts/macos_doctor.py b/scripts/macos_doctor.py
+new file mode 100644
+index 0000000..927232b
+--- /dev/null
++++ b/scripts/macos_doctor.py
+@@ -0,0 +1,421 @@
++#!/usr/bin/env python3
++"""macOS pre-flight check for OK-WW.
++
++Run this before starting the GUI (the one-click launcher does it for you).
++
++    cd "<repo>/ok-ww"
++    PYTHONPATH="../ok-script:$PWD" ../.venv/bin/python scripts/macos_doctor.py
++
++Every check prints  ✅ pass / ⚠️  warn / ❌ blocking  plus the exact next step.
++Exit code is 0 only when no blocking check failed, so the launcher can stop.
++"""
++
++from __future__ import annotations
++
++import argparse
++import json
++import os
++import sys
++import threading
++import time
++import zlib
++from pathlib import Path
++
++OK = '✅'
++WARN = '⚠️ '
++FAIL = '❌'
++SKIP = '⏭️ '
++
++RESULTS: list[tuple[str, str, str]] = []  # (status, title, hint)
++
++
++def record(status: str, title: str, hint: str = '') -> None:
++    RESULTS.append((status, title, hint))
++    line = f'{status} {title}'
++    if hint:
++        line += f'\n    → {hint}'
++    print(line, flush=True)
++
++
++def bootstrap() -> Path:
++    """Put ok-script on sys.path and run from the ok-ww directory."""
++    app_dir = Path(__file__).resolve().parents[1]
++    os.chdir(app_dir)
++    sibling = app_dir.parent / 'ok-script'
++    if sibling.is_dir():
++        sys.path.insert(0, str(sibling))
++    if str(app_dir) not in sys.path:
++        sys.path.insert(0, str(app_dir))
++    return app_dir
++
++
++APP_DIR = bootstrap()
++
++import config  # noqa: E402  (needs the sys.path bootstrap above)
++
++
++def parse_args():
++    parser = argparse.ArgumentParser(description='OK-WW macOS pre-flight check')
++    parser.add_argument('--prompt-permissions', action='store_true',
++                        help='ask macOS for Screen Recording / Accessibility access')
++    parser.add_argument('--input', action='store_true',
++                        help='send test keyboard/mouse input to the game (needs the game in front)')
++    parser.add_argument('--snapshot', type=Path, help='write one window PNG to this path')
++    parser.add_argument('--perf', action='store_true', help='also benchmark YOLO/OCR costs')
++    parser.add_argument('--seconds', type=float, default=2.0, help='capture sampling window')
++    return parser.parse_args()
++
++
++# --------------------------------------------------------------------------- env
++def check_environment() -> None:
++    print('\n== 运行环境 ==')
++    macos_config = config.config.get('macos') or {}
++    record(OK, f'macOS 平台配置已就位: bundle_id={macos_config.get("bundle_id")}')
++
++    path = str(APP_DIR)
++    if path.isascii():
++        record(OK, f'安装路径为纯英文: {path}')
++    else:
++        record(WARN, f'安装路径含中文/空格: {path}',
++               '官方要求英文目录。可用 scripts/install_macos.sh 安装到 ~/Desktop/okww-mac 后从那里启动。')
++
++    if sys.version_info >= (3, 12):
++        record(OK, f'Python {sys.version.split()[0]} ({sys.executable})')
++    else:
++        record(WARN, f'Python {sys.version.split()[0]} 偏低', '建议 3.12+')
++
++
++def helper_or_none():
++    try:
++        from ok.platform.macos.helper import MacOSHelper, MacOSHelperError
++
++        return MacOSHelper(), MacOSHelperError
++    except Exception as error:  # noqa: BLE001
++        record(FAIL, f'无法加载 macOS helper 模块: {error}')
++        return None, None
++
++
++def check_helper(helper) -> None:
++    print('\n== 原生辅助程序 ==')
++    started = time.time()
++    try:
++        path = helper.executable
++    except Exception as error:  # noqa: BLE001
++        record(FAIL, f'helper 不可用: {error}', '需要 Xcode Command Line Tools: xcode-select --install')
++        return
++    elapsed = time.time() - started
++    if elapsed > 5:
++        record(WARN, f'helper 本次是现编译的（{elapsed:.0f}s）: {path}',
++               '把它固定下来可避免每次重编：导出 OK_MACOS_HELPER 指向该文件。')
++    else:
++        record(OK, f'helper 就绪: {path}')
++
++
++def check_permissions(helper, prompt: bool) -> dict:
++    print('\n== 隐私权限（TCC）==')
++    try:
++        permissions = helper.permissions(prompt=prompt)
++    except Exception as error:  # noqa: BLE001
++        record(FAIL, f'权限查询失败: {error}')
++        return {}
++    if permissions.get('screenRecording'):
++        record(OK, '屏幕与系统音频录制: 已授权')
++    else:
++        record(FAIL, '屏幕与系统音频录制: 未授权',
++               '系统设置 → 隐私与安全性 → 屏幕与系统音频录制 → 勾选你要启动本程序的终端，然后完整退出并重启终端')
++    if permissions.get('accessibility'):
++        record(OK, '辅助功能（合成键鼠）: 已授权')
++    else:
++        record(FAIL, '辅助功能（合成键鼠）: 未授权',
++               '系统设置 → 隐私与安全性 → 辅助功能 → 勾选终端，然后完整退出并重启终端')
++    return permissions
++
++
++# ------------------------------------------------------------------------ window
++def check_window(helper, macos_config: dict):
++    print('\n== 游戏窗口 ==')
++    from ok.platform.macos.window import MacWindow
++
++    exit_event = threading.Event()
++    window = MacWindow(
++        exit_event,
++        bundle_id=macos_config.get('bundle_id'),
++        title=macos_config.get('title'),
++        owner_name=macos_config.get('owner_name'),
++        helper=helper,
++    )
++    if not window.exists:
++        try:
++            candidates = helper.list_windows(on_screen_only=False)
++        except Exception as error:  # noqa: BLE001
++            candidates = []
++            print(f'    （窗口枚举失败：{error}）')
++        visible = [
++            f"{item.get('ownerName')} / {item.get('title') or '-'} "
++            f"({int(item.get('width') or 0)}x{int(item.get('height') or 0)})"
++            for item in candidates if item.get('onScreen')
++        ][:12]
++        record(FAIL, '没找到《鸣潮》窗口',
++               '先启动游戏并进入大世界。已看到的前台窗口: ' + (' | '.join(visible) if visible else '无'))
++        window.stop()
++        return window, None
++
++    ratio = (window.width / window.height) if window.height else 0
++    record(OK, f'已锁定窗口: {window.owner_name} / {window.title or "-"}')
++    print(f'    bundle_id : {window.bundle_id}')
++    print(f'    window_id : {window.window_id}   pid: {window.pid}')
++    print(f'    位置/尺寸  : ({window.x:.0f}, {window.y:.0f})  {window.width}x{window.height} point '
++          f'({ratio:.4f} 宽高比)')
++    print(f'    是否前台   : {window.visible and window.pos_valid}')
++    if abs(ratio - 16 / 9) < 0.01:
++        record(OK, f'窗口宽高比 {ratio:.3f} 已是 16:9')
++    else:
++        record(WARN, f'窗口宽高比 {ratio:.3f} 不是 16:9',
++               '模板按 16:9 制作；下一步会按画布模式裁剪/补边。能切 16:9 窗口化最省事。')
++    return window, window
++
++
++def check_capture(window, macos_config: dict, seconds: float, snapshot: Path | None) -> None:
++    print('\n== 抓帧（ScreenCaptureKit）==')
++    from ok.device.capture_methods.macos import MacScreenCaptureMethod
++
++    exit_event = threading.Event()
++    capture = MacScreenCaptureMethod(
++        window,
++        exit_event,
++        fps=int(macos_config.get('fps', 30)),
++        capture_scale=float(macos_config.get('capture_scale', 1.0) or 0.0),
++        canvas_mode=macos_config.get('canvas', 'auto'),
++    )
++    try:
++        started = time.time()
++        frame = None
++        while time.time() - started < 8:
++            frame = capture.do_get_frame()
++            if frame is not None:
++                break
++            time.sleep(0.2)
++        if frame is None:
++            record(FAIL, '抓帧失败：8 秒内没有收到帧',
++                   '确认已授权屏幕录制；确认游戏不是最小化；再跑一次 doctor 并看 logs/ok-script.log')
++            return
++        record(OK, f'首帧到达 ({time.time() - started:.2f}s): {frame.shape[1]}x{frame.shape[0]} px')
++
++        frames = 0
++        signatures = set()
++        started = time.time()
++        while time.time() - started < seconds:
++            current = capture.do_get_frame()
++            if current is None:
++                continue
++            frames += 1
++            signatures.add(zlib.crc32(current[::32, ::32].tobytes()))
++        measured = frames / max(time.time() - started, 1e-6)
++        if measured < 5:
++            record(WARN, f'实测帧率仅 {measured:.1f} FPS（配置 {macos_config.get("fps", 30)}）',
++                   '降低抓帧分辨率/关闭游戏内动态模糊，或把 macos.fps 调到 20 让循环不被拖住。')
++        else:
++            record(OK, f'实测帧率 {measured:.1f} FPS（配置 {macos_config.get("fps", 30)}）')
++
++        transform = capture.canvas_transform
++        raw_width, raw_height = transform['raw_size']
++        canvas_width, canvas_height = transform['canvas_size']
++        print(f'    画布决策   : mode={transform["mode"]} 原始 {raw_width}x{raw_height} '
++              f'→ 画布 {canvas_width}x{canvas_height} '
++              f'(crop={transform["crop_x"]},{transform["crop_y"]} '
++              f'pad={transform["offset_x"]},{transform["offset_y"]})')
++        if canvas_height and abs(canvas_width / canvas_height - 16 / 9) < 0.02:
++            record(OK, f'画布已是 16:9: {canvas_width}x{canvas_height}（模式 {transform["mode"]}）')
++        else:
++            record(WARN, f'画布 {canvas_width}x{canvas_height} 不是 16:9',
++                   '把 macos.canvas 从 auto 改成 crop_bars 或 pad_16_9，或把游戏切到 16:9 窗口化。')
++
++        bars = detect_letterbox(frame)
++        interesting = {key: value for key, value in bars.items() if value > 0}
++        if interesting:
++            print(f'    检测到黑边  : {interesting}（画布模式已在处理）')
++
++        if snapshot:
++            output = snapshot.expanduser().resolve()
++            output.parent.mkdir(parents=True, exist_ok=True)
++            import cv2
++
++            cv2.imwrite(str(output), frame)
++            record(OK, f'已写出截图: {output}')
++    finally:
++        capture.close()
++
++
++def detect_letterbox(frame) -> dict:
++    """Return the near-black border width on each edge of the frame."""
++    import numpy as np
++
++    height, width = frame.shape[:2]
++    row_means = frame.mean(axis=(1, 2))
++    col_means = frame.mean(axis=(0, 2))
++
++    def leading(values):
++        count = 0
++        for value in values:
++            if value > 2:
++                break
++            count += 1
++        return count
++
++    return {
++        'top': leading(row_means),
++        'bottom': leading(row_means[::-1]),
++        'left': leading(col_means),
++        'right': leading(col_means[::-1]),
++    }
++
++
++# ------------------------------------------------------------------------- input
++def check_input(helper, window, permissions: dict, enabled: bool) -> None:
++    print('\n== 输入链路 ==')
++    if not permissions.get('accessibility'):
++        record(SKIP, '跳过输入测试：辅助功能未授权')
++        return
++    if not window or not window.exists:
++        record(SKIP, '跳过输入测试：没有游戏窗口')
++        return
++    if not enabled:
++        record(SKIP, '跳过输入测试：未加 --input（默认不动你的游戏）',
++               '确认游戏在前台后运行： scripts/macos_doctor.py --input')
++        return
++    foreground = window.is_foreground()
++    if not foreground:
++        helper.run('activate', window.pid, check=False)
++        time.sleep(0.6)
++    print('    发送: esc / f2 按键，屏幕中心 1 次左键与 1 次中键，滚轮 1 格')
++    helper.run('key', 'press', 'esc', 20, timeout=5)
++    time.sleep(0.4)
++    helper.run('key', 'press', 'f2', 20, timeout=5)
++    time.sleep(0.4)
++    center_x, center_y = window.x + window.width / 2, window.y + window.height / 2
++    helper.run('mouse', 'click', center_x, center_y, 'left', 20, timeout=5)
++    time.sleep(0.3)
++    helper.run('mouse', 'click', center_x, center_y, 'middle', 20, timeout=5)
++    time.sleep(0.3)
++    helper.run('mouse', 'scroll', center_x, center_y, -3, timeout=5)
++    record(OK, '输入事件已发出',
++           '请确认游戏里真的出现了反应（打开背包/地图、镜头回正、地图缩放）。没反应就是游戏忽略了合成事件。')
++
++
++# -------------------------------------------------------------------------- perf
++def check_perf() -> None:
++    print('\n== 识别性能 ==')
++    import cv2
++    import numpy as np
++
++    weights = APP_DIR / 'assets' / 'echo_model' / 'echo.onnx'
++    if not weights.is_file():
++        record(SKIP, f'YOLO 声骸检测模型缺失: {weights}',
++               '仅 “Echo Pickup Method = Yolo” 需要它；用 Walk / Run in Circle 不受影响。'
++               '恢复：git lfs pull --include="assets/echo_model/echo.onnx"')
++    else:
++        try:
++            from src.OnnxYolo8Detect import OnnxYolo8Detect
++
++            frame = np.random.randint(0, 255, (1080, 1920, 3), dtype=np.uint8)
++            detector = OnnxYolo8Detect(weights=str(weights))
++            detector.detect(frame, threshold=0.6)
++            times = []
++            for _ in range(5):
++                started = time.perf_counter()
++                detector.detect(frame, threshold=0.6)
++                times.append(time.perf_counter() - started)
++            average = float(np.mean(times)) * 1000
++            if average > 25:
++                record(WARN, f'YOLO 声骸检测 {average:.1f} ms/帧（CPU）',
++                       '可在 src/OnnxYolo8Detect.py 启用 CoreMLExecutionProvider，实测可降到 ~9ms')
++            else:
++                record(OK, f'YOLO 声骸检测 {average:.1f} ms/帧')
++        except Exception as error:  # noqa: BLE001
++            record(WARN, f'YOLO 基准失败: {error}')
++
++    try:
++        from onnxocr.onnx_paddleocr import ONNXPaddleOcr
++
++        ocr = ONNXPaddleOcr(use_angle_cls=False, use_npu=False, use_openvino=False)
++        # A CJK sample with real glyphs, otherwise the detector has nothing to find
++        # and the timing is not representative of in-game text.
++        sample = np.full((180, 860, 3), 20, dtype=np.uint8)
++        font_path = '/System/Library/Fonts/Hiragino Sans GB.ttc'
++        if Path(font_path).is_file():
++            from PIL import Image, ImageDraw, ImageFont
++
++            image = Image.fromarray(sample[:, :, ::-1])
++            draw = ImageDraw.Draw(image)
++            draw.text((12, 20), '声骸强化 吸收声骸 怒涛级', font=ImageFont.truetype(font_path, 28), fill=(235, 235, 235))
++            draw.text((12, 90), 'F 拾取 挑战等级 80 确认', font=ImageFont.truetype(font_path, 28), fill=(220, 220, 220))
++            sample = cv2.cvtColor(np.array(image), cv2.COLOR_RGB2BGR)
++        ocr.ocr(sample)
++        times = []
++        for _ in range(3):
++            started = time.perf_counter()
++            ocr.ocr(sample)
++            times.append(time.perf_counter() - started)
++        average = float(np.mean(times)) * 1000
++        record(OK, f'OCR（860x180 中文文本）{average:.1f} ms/次')
++    except Exception as error:  # noqa: BLE001
++        record(WARN, f'OCR 基准失败: {error}')
++
++
++def print_summary() -> int:
++    blocking = [item for item in RESULTS if item[0] == FAIL]
++    warnings = [item for item in RESULTS if item[0] == WARN]
++    print('\n' + '=' * 62)
++    print(f'结论: {len(RESULTS) - len(blocking) - len(warnings)} 项通过, '
++          f'{len(warnings)} 项提醒, {len(blocking)} 项阻塞')
++    print('=' * 62)
++    if blocking:
++        print('必须先解决:')
++        for _, title, hint in blocking:
++            print(f'  ❌ {title}')
++            if hint:
++                print(f'     {hint}')
++    if warnings:
++        print('提醒:')
++        for _, title, _ in warnings:
++            print(f'  ⚠️  {title}')
++    if not blocking:
++        print('可以启动 OK-WW：双击 “启动 OKWW.command”，或在 ok-ww 目录执行 python main.py')
++    return 1 if blocking else 0
++
++
++def main() -> int:
++    args = parse_args()
++    print('OK-WW macOS 自检 —— ' + time.strftime('%Y-%m-%d %H:%M:%S'))
++    macos_config = config.config.get('macos') or {}
++    check_environment()
++    helper, _ = helper_or_none()
++    if helper is None:
++        return print_summary()
++    check_helper(helper)
++    permissions = check_permissions(helper, args.prompt_permissions)
++    if permissions.get('screenRecording'):
++        window, _ = check_window(helper, macos_config)
++        if window and window.exists:
++            check_capture(window, macos_config, args.seconds, args.snapshot)
++        check_input(helper, window, permissions, args.input)
++        if window:
++            window.stop()
++    else:
++        record(SKIP, '跳过窗口/抓帧/输入检查：屏幕录制未授权')
++    if args.perf:
++        check_perf()
++    return print_summary()
++
++
++if __name__ == '__main__':
++    try:
++        raise SystemExit(main())
++    except KeyboardInterrupt:
++        raise SystemExit(130)
++    except Exception as error:  # noqa: BLE001
++        import traceback
++
++        traceback.print_exc()
++        print(f'\n自检异常退出: {error}')
++        raise SystemExit(2)
+diff --git a/scripts/macos_probe.py b/scripts/macos_probe.py
+new file mode 100644
+index 0000000..50aa679
+--- /dev/null
++++ b/scripts/macos_probe.py
+@@ -0,0 +1,190 @@
++#!/usr/bin/env python3
++"""Validate macOS permissions, game-window discovery, capture, and input."""
++
++from __future__ import annotations
++
++import argparse
++import json
++import sys
++from pathlib import Path
++
++
++def _load_ok_script():
++    try:
++        from ok.platform.macos.helper import MacOSHelper, MacOSHelperError
++        return MacOSHelper, MacOSHelperError
++    except ImportError:
++        sibling = Path(__file__).resolve().parents[2] / "ok-script"
++        if sibling.is_dir():
++            sys.path.insert(0, str(sibling))
++            from ok.platform.macos.helper import MacOSHelper, MacOSHelperError
++            return MacOSHelper, MacOSHelperError
++        raise
++
++
++MacOSHelper, MacOSHelperError = _load_ok_script()
++
++
++def parse_args():
++    parser = argparse.ArgumentParser(
++        description="Probe the native macOS OK-WW capture and input backend."
++    )
++    parser.add_argument(
++        "--prompt-permissions",
++        action="store_true",
++        help="ask macOS for Screen Recording and Accessibility access",
++    )
++    parser.add_argument("--window-id", type=int, help="use a specific CG/SC window id")
++    parser.add_argument(
++        "--owner",
++        action="append",
++        default=["Wuthering Waves", "鸣潮"],
++        help="accepted owner application name (repeatable)",
++    )
++    parser.add_argument("--snapshot", type=Path, help="write one window PNG")
++    parser.add_argument("--key", help="send one key press after activating the game")
++    parser.add_argument(
++        "--click-point",
++        nargs=2,
++        metavar=("X", "Y"),
++        type=float,
++        help="click a point relative to the window, in macOS points",
++    )
++    parser.add_argument(
++        "--scroll",
++        nargs=3,
++        metavar=("X", "Y", "AMOUNT"),
++        type=float,
++        help=(
++            "scroll at a point relative to the window; AMOUNT is an integer "
++            "Quartz line-wheel delta"
++        ),
++    )
++    parser.add_argument(
++        "--swipe",
++        nargs=5,
++        metavar=("X1", "Y1", "X2", "Y2", "MILLISECONDS"),
++        type=float,
++        help="drag between two window-relative points using the left button",
++    )
++    return parser.parse_args()
++
++
++def select_window(windows, window_id, owners):
++    if window_id:
++        return next(
++            (window for window in windows if window.get("windowID") == window_id),
++            None,
++        )
++    accepted = {owner.casefold() for owner in owners}
++    candidates = [
++        window
++        for window in windows
++        if str(window.get("ownerName") or "").casefold() in accepted
++        and float(window.get("width") or 0) > 100
++        and float(window.get("height") or 0) > 100
++    ]
++    candidates.sort(
++        key=lambda item: (
++            bool(item.get("active")),
++            bool(item.get("onScreen")),
++            float(item.get("width", 0)) * float(item.get("height", 0)),
++        ),
++        reverse=True,
++    )
++    return candidates[0] if candidates else None
++
++
++def main():
++    args = parse_args()
++    helper = MacOSHelper()
++    permissions = helper.permissions(prompt=args.prompt_permissions)
++    print("Permissions:", json.dumps(permissions, ensure_ascii=False))
++    if not permissions.get("screenRecording"):
++        print(
++            "Screen Recording is not authorized. Grant it in System Settings, "
++            "then restart this terminal/application.",
++            file=sys.stderr,
++        )
++        return 2
++
++    windows = helper.list_windows(on_screen_only=False)
++    selected = select_window(windows, args.window_id, args.owner)
++    if selected is None:
++        visible = [
++            {
++                "windowID": item.get("windowID"),
++                "ownerName": item.get("ownerName"),
++                "title": item.get("title"),
++                "size": [item.get("width"), item.get("height")],
++            }
++            for item in windows
++            if item.get("onScreen")
++        ]
++        print("No matching game window. Visible windows:")
++        print(json.dumps(visible, ensure_ascii=False, indent=2))
++        return 3
++
++    print("Selected window:")
++    print(json.dumps(selected, ensure_ascii=False, indent=2))
++    window_id = selected["windowID"]
++
++    if args.snapshot:
++        output = args.snapshot.expanduser().resolve()
++        output.parent.mkdir(parents=True, exist_ok=True)
++        helper.run("snapshot", window_id, output, timeout=15)
++        print(f"Snapshot: {output}")
++
++    if args.key or args.click_point or args.scroll or args.swipe:
++        if not permissions.get("accessibility"):
++            print(
++                "Accessibility is not authorized; input tests were skipped.",
++                file=sys.stderr,
++            )
++            return 4
++        helper.run("activate", selected["pid"])
++        if args.key:
++            helper.run("key", "press", args.key, 20)
++            print(f"Key sent: {args.key}")
++        if args.click_point:
++            x = float(selected["x"]) + args.click_point[0]
++            y = float(selected["y"]) + args.click_point[1]
++            helper.run("mouse", "click", x, y, "left", 20)
++            print(f"Click sent at global point: {x}, {y}")
++        if args.scroll:
++            x = float(selected["x"]) + args.scroll[0]
++            y = float(selected["y"]) + args.scroll[1]
++            amount = int(args.scroll[2])
++            helper.run("mouse", "scroll", x, y, amount)
++            print(
++                f"Scroll sent at global point: {x}, {y}; "
++                f"amount: {amount}"
++            )
++        if args.swipe:
++            x1 = float(selected["x"]) + args.swipe[0]
++            y1 = float(selected["y"]) + args.swipe[1]
++            x2 = float(selected["x"]) + args.swipe[2]
++            y2 = float(selected["y"]) + args.swipe[3]
++            milliseconds = int(args.swipe[4])
++            helper.run(
++                "mouse",
++                "swipe",
++                x1,
++                y1,
++                x2,
++                y2,
++                milliseconds,
++            )
++            print(
++                f"Swipe sent from ({x1}, {y1}) to ({x2}, {y2}); "
++                f"duration: {milliseconds} ms"
++            )
++    return 0
++
++
++if __name__ == "__main__":
++    try:
++        raise SystemExit(main())
++    except MacOSHelperError as exc:
++        print(f"Probe failed: {exc}", file=sys.stderr)
++        raise SystemExit(1)
+diff --git a/src/OnnxYolo8Detect.py b/src/OnnxYolo8Detect.py
+index dfef798..3324ad9 100644
+--- a/src/OnnxYolo8Detect.py
++++ b/src/OnnxYolo8Detect.py
+@@ -1,5 +1,6 @@
+ import os
+ import random
++import sys
+ import time
+ from typing import Tuple
+ 
+@@ -39,7 +40,7 @@ class OnnxYolo8Detect:  # Renamed class
+         available_providers = ort.get_available_providers()
+         logger.info(f"Available ONNX Runtime providers: {available_providers}")
+ 
+-        # Prioritize DirectML, then CUDA, then CPU
++        # Prioritize DirectML, then CUDA, then CoreML (Apple Silicon), then CPU
+         providers = []
+         if og.use_dml and 'DmlExecutionProvider' in available_providers:
+             logger.info("Attempting to use DirectML Execution Provider.")
+@@ -47,6 +48,11 @@ class OnnxYolo8Detect:  # Renamed class
+         elif 'CUDAExecutionProvider' in available_providers:
+             logger.info("Attempting to use CUDA Execution Provider.")
+             providers.append(('CUDAExecutionProvider', {'device_id': 0}))
++        elif sys.platform == 'darwin' and 'CoreMLExecutionProvider' in available_providers:
++            # Apple Silicon: measured 39.8ms -> 8.6ms per 1080p frame on an M4 Pro
++            # compared with the CPU provider.
++            logger.info("Attempting to use CoreML Execution Provider.")
++            providers.append('CoreMLExecutionProvider')
+ 
+         providers.append('CPUExecutionProvider')  # Always include CPU as a fallback
+ 
+diff --git a/src/combat/CombatCheck.py b/src/combat/CombatCheck.py
+index 2f396c4..43cac00 100644
+--- a/src/combat/CombatCheck.py
++++ b/src/combat/CombatCheck.py
+@@ -1,10 +1,9 @@
+ import re
+ import time
+ 
+-import win32api
+-
+ from ok import find_boxes_by_name, Logger, calculate_color_percentage
+ from ok import find_color_rectangles, get_mask_in_color_range, is_pure_black
++from ok.util.window import get_cursor_position, set_cursor_position
+ from src import text_white_color
+ from src.Labels import Labels
+ from src.char.Roccia import Roccia
+@@ -220,14 +219,14 @@ class CombatCheck(BaseWWTask):
+         if not levitator:
+             self.send_key_up(self.key_config.get('Wheel Key'))
+             raise Exception('no levitator tool in the tab wheel!')
+-        old = win32api.GetCursorPos()
++        old = get_cursor_position()
+         self.move(levitator.x, levitator.y)
+         abs_pos = self.executor.interaction.capture.get_abs_cords(levitator.x, levitator.y)
+-        win32api.SetCursorPos(abs_pos)
++        set_cursor_position(abs_pos)
+         self.sleep(0.1)
+         self.send_key_up(self.key_config.get('Wheel Key'))
+         self.sleep(0.2)
+-        win32api.SetCursorPos(old)
++        set_cursor_position(old)
+         if not self.wait_feature('edge_levitator', threshold=0.6, time_out=1):
+             if self.has_char(Roccia):
+                 if self.find_one('levitator_roccia', threshold=0.6):
+diff --git a/src/task/MouseResetTask.py b/src/task/MouseResetTask.py
+index 481108d..59b97ce 100644
+--- a/src/task/MouseResetTask.py
++++ b/src/task/MouseResetTask.py
+@@ -1,8 +1,7 @@
+ import math
+ 
+-import win32api
+-
+ from ok import TriggerTask, Logger
++from ok.util.window import get_cursor_position, set_cursor_position
+ 
+ logger = Logger.get_logger(__name__)
+ 
+@@ -35,7 +34,7 @@ class MouseResetTask(TriggerTask):
+         if not self.enabled or self.is_browser():
+             return
+         try:
+-            current_position = win32api.GetCursorPos()
++            current_position = get_cursor_position()
+             if self.mouse_pos and self.hwnd and self.hwnd.exists and not self.hwnd.visible and self.executor.interaction and self.executor.interaction.capture:
+                 center_pos = self.executor.interaction.capture.get_abs_cords(self.width_of_screen(0.5),
+                                                                              self.height_of_screen(0.5))
+@@ -49,7 +48,7 @@ class MouseResetTask(TriggerTask):
+                 )
+                 if distance > 200 and close_to_center:
+                     logger.info(f'move mouse back {self.mouse_pos}')
+-                    win32api.SetCursorPos(self.mouse_pos)
++                    set_cursor_position(self.mouse_pos)
+                     self.mouse_pos = self.mouse_pos
+                     self.post_mouse_reset(1)
+                     return
+diff --git a/src/task/MultiAccountDailyTask.py b/src/task/MultiAccountDailyTask.py
+index 551991e..dbaae1f 100644
+--- a/src/task/MultiAccountDailyTask.py
++++ b/src/task/MultiAccountDailyTask.py
+@@ -1,7 +1,14 @@
+ import ctypes
+ import re
++import sys
+ from ctypes import wintypes
+ 
++if sys.platform != 'win32':
++    raise ImportError(
++        'MultiAccountDailyTask drives Win32 window/combo-box messaging and is only '
++        'available on Windows. It is excluded from "onetime_tasks" on other platforms.'
++    )
++
+ import win32con
+ import win32gui
+ import win32process
+diff --git a/src/task/WWOneTimeTask.py b/src/task/WWOneTimeTask.py
+index cf31097..530ec5b 100644
+--- a/src/task/WWOneTimeTask.py
++++ b/src/task/WWOneTimeTask.py
+@@ -1,4 +1,14 @@
+-from ok import BrowserInteraction, PostMessageInteraction
++import sys
++
++if sys.platform == 'win32':
++    from ok import BrowserInteraction, PostMessageInteraction
++else:
++    # The browser/PostMessage backends drive Win32 messaging and only exist on
++    # Windows; on other platforms the names resolve to an empty tuple so the
++    # isinstance() checks below simply stay False.
++    BrowserInteraction = ()
++    PostMessageInteraction = ()
++
+ from src.task.MouseResetTask import MouseResetTask
+ 
+ 
+diff --git a/tests/TestMultiAccountDailyTask.py b/tests/TestMultiAccountDailyTask.py
+index bde56ce..2baebf2 100644
+--- a/tests/TestMultiAccountDailyTask.py
++++ b/tests/TestMultiAccountDailyTask.py
+@@ -1,6 +1,13 @@
++import sys
+ import unittest
+ from unittest.mock import patch
+ 
++import pytest
++
++if sys.platform != 'win32':
++    pytest.skip('MultiAccountDailyTask drives Win32 APIs and is Windows-only',
++                allow_module_level=True)
++
+ import src.task.MultiAccountDailyTask as multi_account_module
+ from ok.task.exceptions import WaitFailedException
+ from src.task.BaseWWTask import LOGIN_TEXTS
+diff --git a/tests/test_macos_imports.py b/tests/test_macos_imports.py
+new file mode 100644
+index 0000000..beb6027
+--- /dev/null
++++ b/tests/test_macos_imports.py
+@@ -0,0 +1,64 @@
++"""Import sentinels for the non-Windows platforms.
++
++The task registry is imported lazily from ``config.config['onetime_tasks']`` /
++``['trigger_tasks']``. Any module-level ``import win32api`` / ``win32con`` /
++``BrowserInteraction`` breaks that registry on macOS without failing loudly:
++``TaskExecutor`` logs the failed task and silently drops it, so the app starts
++but the dropped task's dependants (AutoCombatTask, MouseResetTask, ...) vanish
++from the GUI. These tests fail fast instead.
++"""
++
++import importlib
++import sys
++import unittest
++
++import config
++
++
++def task_targets():
++    task_config = config.config
++    for entry in (*task_config['onetime_tasks'], *task_config['trigger_tasks']):
++        yield entry[0], entry[1]
++
++
++@unittest.skipIf(sys.platform == 'win32', 'Windows-only task modules are expected here')
++class TestMacosTaskRegistry(unittest.TestCase):
++
++    def test_every_registered_task_imports_on_this_platform(self):
++        failures = []
++        for module_name, task_name in task_targets():
++            try:
++                importlib.import_module(module_name)
++            except Exception as error:  # noqa: BLE001 - report every failing task
++                failures.append(f'{task_name} ({module_name}): {type(error).__name__}: {error}')
++        self.assertEqual([], failures, 'task modules failed to import on this platform')
++
++    def test_windows_only_tasks_are_dropped_from_the_registry(self):
++        names = {task_name for _, task_name in task_targets()}
++        if sys.platform == 'darwin':
++            self.assertNotIn('MultiAccountDailyTask', names)
++
++    def test_no_pywin32_module_is_loaded(self):
++        leaked = sorted({name.split('.')[0] for name in sys.modules if name.split('.')[0] == 'win32api'
++                         or name.startswith(('win32', 'pywintypes', 'comtypes', 'pydirectinput'))})
++        self.assertEqual([], leaked, f'Windows-only modules were imported: {leaked}')
++
++
++@unittest.skipIf(sys.platform == 'win32', 'macOS configuration checks')
++class TestMacosConfig(unittest.TestCase):
++
++    def test_macos_platform_block_is_present(self):
++        macos_config = config.config.get('macos')
++        self.assertIsNotNone(macos_config, "config.py is missing the 'macos' platform block")
++        self.assertEqual('com.kurogame.mingchao', macos_config['bundle_id'])
++        self.assertEqual('MacForeground', macos_config['interaction'])
++        self.assertEqual(['ScreenCaptureKit'], macos_config['capture_method'])
++
++    def test_openvino_and_npu_stay_windows_only(self):
++        params = config.config['ocr']['params']
++        self.assertFalse(params['use_openvino'])
++        self.assertFalse(params['use_npu'])
++
++
++if __name__ == '__main__':
++    unittest.main()
+-- 
+2.56.1
+

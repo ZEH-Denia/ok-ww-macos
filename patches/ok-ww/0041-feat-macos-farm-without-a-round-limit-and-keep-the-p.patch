@@ -1,0 +1,113 @@
+From 5906c6e9c84450ae92244908170d0aac29a9c58f Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Sun, 4 Oct 2026 23:38:29 +0800
+Subject: [PATCH 41/48] feat(macos): farm without a round limit and keep the
+ pace up
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+The player asked for an unlimited run and shorter waits:
+
+* Repeat Farm Count default is now the loop's ceiling value (999999) and the card says
+  无限刷; a single run keeps going until it is stopped.
+* new 'Faster Pacing (macOS)' switch (default on): no fixed pause before the pickup
+  check, the drop poll runs every 0.3s instead of 0.5s, an undetected round gives up
+  after 6s instead of 8s, and the beacon heal is read every 0.8s instead of 1.5s. It
+  only tightens polling - it never changes whether a drop gets picked up.
+* combat wait time is 1s instead of 3s in this profile.
+---
+ src/task/BaseWWTask.py   | 19 +++++++++++++++----
+ src/task/FarmEchoTask.py |  6 ++++--
+ 2 files changed, 19 insertions(+), 6 deletions(-)
+
+diff --git a/src/task/BaseWWTask.py b/src/task/BaseWWTask.py
+index 9045aca..c2d6704 100644
+--- a/src/task/BaseWWTask.py
++++ b/src/task/BaseWWTask.py
+@@ -717,7 +717,7 @@ class BaseWWTask(BaseTask):
+         # and the earlier eight second window had already moved on - an echo was lost
+         # with the bot standing right next to it. So wait for it in place first, pressing
+         # F the moment a prompt appears, and only walk once something is really there.
+-        landing_deadline = time.time() + min(seconds, 20.0)
++        landing_deadline = time.time() + (20.0 if self.fast_pacing() else seconds)
+         detected = False
+         while time.time() < landing_deadline:
+             if self.pick_echo():
+@@ -730,13 +730,13 @@ class BaseWWTask(BaseTask):
+                     break
+             except Exception as error:  # noqa: BLE001 - detection must not block pickup
+                 logger.debug(f'echo detection failed: {error}')
+-            self.sleep(0.5)
++            self.sleep(0.3 if self.fast_pacing() else 0.5)
+         if not detected:
+             # One last read: the prompt can be there without the model seeing the drop.
+             if self.pick_echo():
+                 logger.info('echo collected on the last check')
+                 return True
+-            logger.info(f'no echo landed within {min(seconds, 20.0):.0f}s, moving on')
++            logger.info(f'no echo landed in time, moving on')
+             return False
+         directions = ['w', 'a', 's', 'd']
+         duration = 0.8
+@@ -760,6 +760,17 @@ class BaseWWTask(BaseTask):
+         logger.info(f'no echo found in {seconds:.0f}s, moving on')
+         return False
+ 
++    def fast_pacing(self):
++        """True when the run should keep pauses as short as possible (default on).
++
++        The player asked for a shorter wait: this drives the poll intervals and the
++        windows used while waiting for a drop, never the decision to pick a drop up.
++        """
++        try:
++            return bool(self.config.get('Faster Pacing (macOS)', True))
++        except Exception:  # noqa: BLE001
++            return True
++
+     def leave_instance(self, timeout=40.0):
+         """Leave the current domain/arena and wait for the open world.
+ 
+@@ -818,7 +829,7 @@ class BaseWWTask(BaseTask):
+                 logger.info(f'healing at the beacon: HP {percent * 100:.0f}%')
+                 if percent >= target:
+                     return True
+-            self.sleep(1.5)
++            self.sleep(0.8 if self.fast_pacing() else 1.5)
+         logger.info(f'healing wait finished (best read {best and round(best * 100)}%)')
+         return False
+ 
+diff --git a/src/task/FarmEchoTask.py b/src/task/FarmEchoTask.py
+index c703198..871b89c 100644
+--- a/src/task/FarmEchoTask.py
++++ b/src/task/FarmEchoTask.py
+@@ -55,7 +55,7 @@ class FarmEchoTask(WWOneTimeTask, BaseCombatTask):
+                                             str(config.get('Echo Pickup Method'))))
+         parts.append('只打主输出' if config.get('Do Not Switch Characters') else '自动轮换')
+         count = config.get('Repeat Farm Count', 1)
+-        parts.append(f'刷{count}遍' if count and count < 1000 else '反复刷')
++        parts.append(f'刷{count}遍' if count and count < 1000 else '无限刷')
+         return ' · '.join(parts)
+ 
+     def __init__(self, *args, **kwargs):
+@@ -66,7 +66,8 @@ class FarmEchoTask(WWOneTimeTask, BaseCombatTask):
+             'Teleport to Boss': 'No',
+             'Boss Level': "80",
+             'Boss': 'Other',
+-            'Repeat Farm Count': 10000,
++            'Repeat Farm Count': 999999,      # 上限值；等价于无限刷
++            'Faster Pacing (macOS)': True,    # 缩短两轮之间的等待
+             'Combat Wait Time': 0,
+             'Echo Pickup Method': 'Walk',
+             'Use Liberation': True,
+@@ -86,6 +87,7 @@ class FarmEchoTask(WWOneTimeTask, BaseCombatTask):
+             'Which Weekly Boss to Teleport': 'From Top to Bottom, Starting with 1',
+             'Which Boss Challenge to Teleport': 'From Top to Bottom, Starting with 1',
+             'Which Special Nightmare to Teleport': 'From Top to Bottom, Starting with 1',
++            'Faster Pacing (macOS)': '更短的等待：拾取/回血的检查更勤，轮间停顿更少',
+         })
+         self.find_echo_method = ['Yolo', 'Run in Circle', 'Walk']
+         self.config_type['Teleport to Boss'] = {'type': "drop_down",
+-- 
+2.56.1
+

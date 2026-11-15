@@ -1,0 +1,183 @@
+From f24241234bc6ea4b466b35806fc9db39ddaee902 Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Sun, 4 Oct 2026 19:24:45 +0800
+Subject: [PATCH 17/35] feat(macos): remember the window title bar height per
+ window size
+
+Title bar detection depends on the scene: on the map screen the top of the window is
+flat dark UI, so no contrast transition is found and a session that starts there
+would keep an uncropped canvas, putting every template 64px off at 2x (measured:
+every probe feature dropped to 0.000 confidence).
+
+The detected height is now cached per window size under cache/macos_canvas.json and
+reused on the next session, so the canvas is right from the first frame. An
+OKWW_MACOS_CANVAS_CACHE env override keeps tests out of the real cache.
+---
+ ok/device/capture_methods/macos_canvas.py | 65 ++++++++++++++++++++++-
+ tests/test_macos_backend.py               | 29 ++++++++++
+ 2 files changed, 92 insertions(+), 2 deletions(-)
+
+diff --git a/ok/device/capture_methods/macos_canvas.py b/ok/device/capture_methods/macos_canvas.py
+index e2d7b35..9a70ea1 100644
+--- a/ok/device/capture_methods/macos_canvas.py
++++ b/ok/device/capture_methods/macos_canvas.py
+@@ -10,8 +10,10 @@ and clicks can be translated back.
+ 
+ from __future__ import annotations
+ 
++import os
+ import time
+ import zlib
++from pathlib import Path
+ 
+ import numpy as np
+ 
+@@ -59,6 +61,7 @@ class MacCanvasMapping:
+         self._chrome_streak = 0
+         self._locked_bars = None
+         self._chrome_probe_deadline = time.monotonic() + self._CHROME_PROBE_SECONDS
++        self._chrome_cache = self._load_chrome_cache()
+         self._canvas_decision = ""
+         self._canvas_vote = ""
+         self._canvas_vote_streak = 0
+@@ -262,6 +265,7 @@ class MacCanvasMapping:
+             late_chrome, late_bars = self._split_border(frame)
+             if late_chrome:
+                 self._chrome_rows = late_chrome
++                self._remember_chrome(late_chrome)
+                 self._locked_bars = dict(late_bars)
+                 self._canvas_decision = ""
+                 self._canvas_vote = ""
+@@ -318,7 +322,8 @@ class MacCanvasMapping:
+         if chrome and not self._chrome_rows:
+             # Lock the chrome height as soon as it is found, whatever the mode.
+             self._chrome_rows = chrome
+-            logger.info(f"ScreenCaptureKit window chrome rows locked to {chrome}")
++            logger.info(f"window chrome rows locked to {chrome}")
++            self._remember_chrome(chrome)
+         if self.canvas_mode in ("none", "crop_bars", "pad_16_9"):
+             if self._canvas_decision != self.canvas_mode:
+                 self._canvas_decision = self.canvas_mode
+@@ -371,9 +376,65 @@ class MacCanvasMapping:
+             self._locked_bars = dict(bars)
+             logger.warning(f"macOS canvas priming timed out, using {self._canvas_decision}")
+ 
++    def _chrome_cache_path(self):
++        try:
++            # OKWW_MACOS_CANVAS_CACHE lets tests (and debugging) keep the learned
++            # title bar height out of the real app cache.
++            override = os.environ.get('OKWW_MACOS_CANVAS_CACHE')
++            if override:
++                return Path(override)
++            from ok.util.file import get_path_relative_to_exe
++
++            return Path(get_path_relative_to_exe('cache')) / 'macos_canvas.json'
++        except Exception:  # noqa: BLE001 - cache is an optimisation only
++            return None
++
++    def _chrome_cache_key(self) -> str:
++        window = self.mac_window
++        return f'{getattr(window, "width", 0)}x{getattr(window, "height", 0)}'
++
++    def _load_chrome_cache(self) -> dict:
++        path = self._chrome_cache_path()
++        if path is None or not path.is_file():
++            return {}
++        try:
++            import json
++
++            data = json.loads(path.read_text(encoding='utf-8'))
++            return data if isinstance(data, dict) else {}
++        except Exception as error:  # noqa: BLE001
++            logger.debug(f'ignoring unreadable macOS canvas cache: {error}')
++            return {}
++
++    def _remember_chrome(self, chrome_rows: int) -> None:
++        """Remember the title bar height for this window size.
++
++        Detection is scene dependent: on a flat, dark UI (the map screen) the title
++        bar has no contrast with the content, so a session that starts there would
++        keep an uncropped canvas and every template would be off by ~64px at 2x.
++        """
++        key = self._chrome_cache_key()
++        if not key or self._chrome_cache.get(key) == chrome_rows:
++            return
++        path = self._chrome_cache_path()
++        if path is None:
++            return
++        self._chrome_cache[key] = chrome_rows
++        try:
++            import json
++
++            path.parent.mkdir(parents=True, exist_ok=True)
++            path.write_text(json.dumps(self._chrome_cache, ensure_ascii=False, indent=2), encoding='utf-8')
++            logger.info(f'remembered window chrome {chrome_rows}px for window {key}')
++        except Exception as error:  # noqa: BLE001
++            logger.debug(f'could not store the macOS canvas cache: {error}')
++
+     def _reset_canvas(self, raw_width: int, raw_height: int) -> None:
+         self._canvas_candidate_size = (raw_width, raw_height)
+-        self._chrome_rows = 0
++        # Start from the remembered title bar height (if any) so a session that opens
++        # on a flat screen still gets a correct canvas; detection can still revise it.
++        cached = self._chrome_cache.get(self._chrome_cache_key())
++        self._chrome_rows = int(cached) if isinstance(cached, int) and 0 < cached < raw_height // 4 else 0
+         self._chrome_probe = None
+         self._chrome_streak = 0
+         self._locked_bars = None
+diff --git a/tests/test_macos_backend.py b/tests/test_macos_backend.py
+index 9b0b81e..b3b8d45 100644
+--- a/tests/test_macos_backend.py
++++ b/tests/test_macos_backend.py
+@@ -1,8 +1,10 @@
+ import importlib
+ import io
++import os
+ import struct
+ import subprocess
+ import sys
++import tempfile
+ import threading
+ import time
+ from pathlib import Path
+@@ -10,6 +12,7 @@ from pathlib import Path
+ import cv2
+ import numpy as np
+ import pytest
++import pytest
+ 
+ from ok.device.capture_methods.macos import (
+     FRAME_HEADER,
+@@ -1348,3 +1351,29 @@ def test_screen_capture_picks_up_the_chrome_that_appears_after_the_canvas_locked
+         capture._normalize_content_frame(loaded)
+     assert capture._chrome_rows == 32
+     assert capture.canvas_transform["crop_y"] == 32
++
++
++def test_chrome_height_is_remembered_and_reused_on_a_flat_screen(tmp_path, monkeypatch):
++    """A session that opens on a flat UI (the map screen) still gets the right canvas."""
++    cache_path = Path(os.environ['OKWW_MACOS_CANVAS_CACHE'])
++    first = FakeHelper([window_record(width=750, height=500)])
++    _, capture = make_capture(first, canvas_mode='auto')
++    for _ in range(capture._CANVAS_STABLE_FRAMES):
++        capture._normalize_content_frame(title_bar_frame())
++    assert capture._chrome_rows == 32
++    assert cache_path.is_file()
++
++    # New session, now on a screen whose top rows are flat like the title bar.
++    second = FakeHelper([window_record(width=750, height=500)])
++    _, fresh = make_capture(second, canvas_mode='auto')
++    flat = np.full((500, 748, 3), 24, dtype=np.uint8)
++    for _ in range(fresh._CANVAS_STABLE_FRAMES):
++        fresh._normalize_content_frame(flat)
++    assert fresh._chrome_rows == 32, 'the remembered title bar height should be reused'
++    assert fresh.canvas_transform['crop_y'] == 32
++
++
++@pytest.fixture(autouse=True)
++def _isolate_canvas_cache(tmp_path, monkeypatch):
++    """Every test starts with an empty learned-title-bar cache."""
++    monkeypatch.setenv('OKWW_MACOS_CANVAS_CACHE', str(tmp_path / 'macos_canvas.json'))
+-- 
+2.56.1
+

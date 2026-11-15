@@ -1,0 +1,24 @@
+From 5ca559015104e1b30f71b3e34d66a686875c69e9 Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Sun, 4 Oct 2026 20:56:47 +0800
+Subject: [PATCH 20/48] test(macos): fake task carries the pickup constant
+
+---
+ tests/test_ocr_pickup_prompt.py | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/tests/test_ocr_pickup_prompt.py b/tests/test_ocr_pickup_prompt.py
+index 74badc3..1ef6b2f 100644
+--- a/tests/test_ocr_pickup_prompt.py
++++ b/tests/test_ocr_pickup_prompt.py
+@@ -44,6 +44,7 @@ class FakeTask:
+     import re as _re
+ 
+     _F_PROMPT_PATTERN = _re.compile('吸收|调查|拾取|开启|Absorb|Pick')
++    PICK_UP_TEXT = ['吸收', 'Absorb']
+ 
+     def __init__(self, texts, enabled=True):
+         self.texts = texts
+-- 
+2.56.1
+

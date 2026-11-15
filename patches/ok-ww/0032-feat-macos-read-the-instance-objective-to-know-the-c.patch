@@ -1,0 +1,194 @@
+From b904ab13fdfbf764d8cf18adf3bc901202f53f71 Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Sun, 4 Oct 2026 22:30:43 +0800
+Subject: [PATCH 32/48] feat(macos): read the instance objective to know the
+ challenge is over
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Until now "the boss is dead" was inferred from losing the target (which misfired here:
+rounds ended after 9s with the boss alive) and from the YOLO drop detection, which is
+what FarmEchoTask installs as its combat_end_condition. Neither is a direct statement.
+
+The objective line in an instance says it outright - 击败敌人 while fighting, 领取奖励 /
+挑战成功 when it is cleared - and it reads at 1.00 through OCR on this client, so it is
+now checked first in do_check_in_combat: as soon as it reports cleared, combat ends and
+the flow moves on to the pickup steps. Reads are throttled to one per two seconds and a
+positive result stays valid for 30 seconds, so a single missed frame cannot send the bot
+back into a finished fight.
+---
+ src/combat/CombatCheck.py       | 42 +++++++++++++++
+ tests/test_challenge_cleared.py | 93 +++++++++++++++++++++++++++++++++
+ 2 files changed, 135 insertions(+)
+ create mode 100644 tests/test_challenge_cleared.py
+
+diff --git a/src/combat/CombatCheck.py b/src/combat/CombatCheck.py
+index 09e3e32..73ef377 100644
+--- a/src/combat/CombatCheck.py
++++ b/src/combat/CombatCheck.py
+@@ -2,6 +2,8 @@ import re
+ import sys
+ import time
+ 
++from ok import find_boxes_by_name
++
+ from ok import find_boxes_by_name, Logger, calculate_color_percentage
+ from ok import find_color_rectangles, get_mask_in_color_range, is_pure_black
+ from ok.util.window import get_cursor_position, set_cursor_position
+@@ -139,6 +141,10 @@ class CombatCheck(BaseWWTask):
+     def do_check_in_combat(self, target):
+         if self.in_liberation:
+             return True
++        if self.challenge_cleared():
++            # Direct signal from the objective line: the challenge is over, so stop
++            # fighting (and do not let a stale target keep the loop in combat).
++            return self.reset_to_false(reason='challenge cleared')
+         if self.keep_current_char_only() and self.main_dps_dead():
+             # Farming with the main DPS only: once it is gone there is nothing left to
+             # fight with, so hand over to the revive/heal recovery instead of playing
+@@ -268,6 +274,42 @@ class CombatCheck(BaseWWTask):
+             return getattr(current_char, 'target_box_short_combat_check', False)
+         return False
+ 
++    # Objective line of an instance (top-left): it reads 击败敌人 while the fight is on
++    # and 领取奖励 / 挑战成功 once the challenge is done. That is a *direct* signal, unlike
++    # inferring the kill from losing the target.
++    CLEARED_OBJECTIVE = re.compile('领取奖励|挑战成功|挑战结束|通关')
++    OBJECTIVE_BOX = (0.0, 0.14, 0.36, 0.40)
++
++    def challenge_cleared(self):
++        """True once the instance objective says the challenge is finished (macOS).
++
++        ok-ww infers "the fight is over" from losing the target, which misfired badly on
++        this client (rounds ended after 9s with the boss alive) and can also wait too long
++        when the drop is not visible. The objective line states it outright and reads at
++        1.00 through OCR here, so it is used as the primary signal.
++
++        Once seen it stays true for 30s: the pickup and claim steps happen right after,
++        and one missed OCR frame must not send the bot back into a finished fight.
++        """
++        if sys.platform != 'darwin':
++            return False
++        now = time.time()
++        seen_at = getattr(self, '_cleared_seen_at', 0.0)
++        if now - getattr(self, '_cleared_checked_at', 0.0) < 2.0:
++            return now - seen_at < 30.0
++        self._cleared_checked_at = now
++        try:
++            texts = self.ocr(box=self.box_of_screen(*self.OBJECTIVE_BOX), name='objective_line')
++        except Exception as error:  # noqa: BLE001 - never break combat over a failed read
++            logger.debug(f'objective line OCR failed: {error}')
++            return now - seen_at < 30.0
++        if find_boxes_by_name(texts, self.CLEARED_OBJECTIVE):
++            if not seen_at:
++                logger.info('objective line reports the challenge as cleared')
++            self._cleared_seen_at = now
++            return True
++        return now - seen_at < 30.0
++
+     def boss_bar_visible(self):
+         """True when a boss health bar (with its level label) is on screen.
+ 
+diff --git a/tests/test_challenge_cleared.py b/tests/test_challenge_cleared.py
+new file mode 100644
+index 0000000..1590246
+--- /dev/null
++++ b/tests/test_challenge_cleared.py
+@@ -0,0 +1,93 @@
++import ast
++import re
++import sys
++import unittest
++from pathlib import Path
++
++SRC = Path(__file__).resolve().parents[1] / 'src' / 'combat' / 'CombatCheck.py'
++
++
++def load_method(name):
++    """Extract one method so it can be tested without the whole app."""
++    module = ast.parse(SRC.read_text(encoding='utf-8'))
++    class_node = next(node for node in module.body
++                      if isinstance(node, ast.ClassDef) and node.name == 'CombatCheck')
++    method = next(node for node in class_node.body
++                  if isinstance(node, ast.FunctionDef) and node.name == name)
++    consts = [node for node in class_node.body
++              if isinstance(node, ast.Assign) and getattr(node.targets[0], 'id', '') == 'OBJECTIVE_BOX']
++    pattern = [node for node in class_node.body
++               if isinstance(node, ast.Assign) and getattr(node.targets[0], 'id', '') == 'CLEARED_OBJECTIVE']
++    compiled = ast.fix_missing_locations(ast.Module(body=[
++        ast.Import(names=[ast.alias(name='re', asname=None)]),
++        ast.Import(names=[ast.alias(name='sys', asname=None)]),
++        ast.Import(names=[ast.alias(name='time', asname=None)]),
++        ast.ImportFrom(module='ok', names=[ast.alias(name='find_boxes_by_name', asname=None)], level=0),
++        ast.ImportFrom(module='ok', names=[ast.alias(name='logger', asname=None)], level=0),
++        ast.ClassDef(name='Holder', bases=[], keywords=[], decorator_list=[],
++                     body=[*pattern, *consts, method]),
++    ], type_ignores=[]))
++    from ok import logger
++
++    namespace = {'logger': logger}
++    exec(compile(compiled, '<test>', 'exec'), namespace)
++    return namespace['Holder'].__dict__[name]
++
++
++class FakeBox:
++    def __init__(self, name):
++        self.name = name
++        self.x = self.y = 0
++        self.width = self.height = 10
++
++
++class FakeTask:
++    OBJECTIVE_BOX = (0.0, 0.14, 0.36, 0.40)
++    CLEARED_OBJECTIVE = re.compile('领取奖励|挑战成功|挑战结束|通关')
++
++    def __init__(self, texts):
++        self.texts = texts
++        self.ocr_calls = 0
++
++    def box_of_screen(self, *args, **kwargs):
++        return 'objective box'
++
++    def ocr(self, box=None, match=None, **kwargs):
++        self.ocr_calls += 1
++        return [FakeBox(text) for text in self.texts]
++
++
++@unittest.skipIf(sys.platform == 'win32', 'macOS only signal')
++class TestChallengeCleared(unittest.TestCase):
++
++    def test_cleared_text_is_detected(self):
++        method = load_method('challenge_cleared')
++        self.assertTrue(method(FakeTask(['领取奖励'])))
++        self.assertTrue(method(FakeTask(['挑战成功'])))
++
++    def test_fighting_objective_is_not_cleared(self):
++        method = load_method('challenge_cleared')
++        self.assertFalse(method(FakeTask(['击败敌人'])))
++
++    def test_result_is_sticky_so_one_missed_frame_does_not_resume_the_fight(self):
++        method = load_method('challenge_cleared')
++        task = FakeTask(['领取奖励'])
++        self.assertTrue(method(task))
++        # Next frames read 击败敌人 again (the objective of the next round), but within
++        # the sticky window the challenge still counts as cleared.
++        task.texts = ['击败敌人']
++        task._cleared_checked_at = 0  # force a fresh read
++        self.assertTrue(method(task))
++
++    def test_reads_are_throttled(self):
++        method = load_method('challenge_cleared')
++        task = FakeTask(['击败敌人'])
++        method(task)
++        calls = task.ocr_calls
++        for _ in range(5):
++            method(task)
++        self.assertEqual(calls, task.ocr_calls, 'throttled reads must not re-run OCR')
++
++
++if __name__ == '__main__':
++    unittest.main()
+-- 
+2.56.1
+

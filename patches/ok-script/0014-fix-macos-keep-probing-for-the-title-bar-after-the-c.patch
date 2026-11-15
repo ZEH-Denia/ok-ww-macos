@@ -1,0 +1,111 @@
+From 072d9a47975a20163d4ebdc9b1641f290d8b254a Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Sun, 4 Oct 2026 18:56:25 +0800
+Subject: [PATCH 14/35] fix(macos): keep probing for the title bar after the
+ canvas locked
+
+A game that is still loading when the first frames arrive can lock the canvas
+without the chrome, which would then stay uncropped for the whole session (a 64px
+vertical offset at 2x). Keep probing for 30s and re-lock when it shows up.
+---
+ ok/device/capture_methods/macos_canvas.py | 26 +++++++++++++++++++++++
+ tests/test_macos_backend.py               | 21 ++++++++++++++++++
+ 2 files changed, 47 insertions(+)
+
+diff --git a/ok/device/capture_methods/macos_canvas.py b/ok/device/capture_methods/macos_canvas.py
+index 76b7dec..e2d7b35 100644
+--- a/ok/device/capture_methods/macos_canvas.py
++++ b/ok/device/capture_methods/macos_canvas.py
+@@ -10,6 +10,7 @@ and clicks can be translated back.
+ 
+ from __future__ import annotations
+ 
++import time
+ import zlib
+ 
+ import numpy as np
+@@ -36,6 +37,9 @@ class MacCanvasMapping:
+     # The macOS title bar is ~28pt; a 2x capture makes it ~56px.
+     _MIN_CHROME_ROWS = 12
+     _MAX_CHROME_ROWS = 64
++    # How long a session keeps looking for the window chrome after locking the
++    # canvas (a game that was still loading when the first frames arrived).
++    _CHROME_PROBE_SECONDS = 30.0
+ 
+     def init_canvas(self, canvas_mode: str = "auto", capture_scale: float = 0.0) -> None:
+         self.capture_scale = max(0.0, float(capture_scale or 0.0))
+@@ -54,6 +58,7 @@ class MacCanvasMapping:
+         self._chrome_probe = None
+         self._chrome_streak = 0
+         self._locked_bars = None
++        self._chrome_probe_deadline = time.monotonic() + self._CHROME_PROBE_SECONDS
+         self._canvas_decision = ""
+         self._canvas_vote = ""
+         self._canvas_vote_streak = 0
+@@ -245,6 +250,26 @@ class MacCanvasMapping:
+             chrome_candidate, bars = self._split_border(frame)
+             self._observe_canvas(frame, chrome_candidate, bars)
+ 
++        # A game that is still loading may present a window whose chrome cannot be
++        # confirmed yet; keep probing for a while so a session that locked the
++        # canvas without the title bar can still pick it up (the feature set reloads
++        # once when that happens).
++        if (
++            not self._chrome_rows
++            and self._canvas_decision
++            and time.monotonic() < self._chrome_probe_deadline
++        ):
++            late_chrome, late_bars = self._split_border(frame)
++            if late_chrome:
++                self._chrome_rows = late_chrome
++                self._locked_bars = dict(late_bars)
++                self._canvas_decision = ""
++                self._canvas_vote = ""
++                self._canvas_vote_streak = 0
++                self._canvas_votes_seen = 0
++                logger.info(
++                    f"window chrome found late ({late_chrome}px); re-locking the canvas")
++
+         decision = self._canvas_decision or self._canvas_vote or "none"
+         # The chrome height is locked with the decision so a frame that happens to
+         # start with a flat band cannot move the crop around mid-session.
+@@ -352,6 +377,7 @@ class MacCanvasMapping:
+         self._chrome_probe = None
+         self._chrome_streak = 0
+         self._locked_bars = None
++        self._chrome_probe_deadline = time.monotonic() + self._CHROME_PROBE_SECONDS
+         self._content_top_rows = 0
+         self._canvas_decision = ""
+         self._canvas_vote = ""
+diff --git a/tests/test_macos_backend.py b/tests/test_macos_backend.py
+index 14b2c84..9b0b81e 100644
+--- a/tests/test_macos_backend.py
++++ b/tests/test_macos_backend.py
+@@ -1327,3 +1327,24 @@ def test_gui_hotkey_modules_import_without_windows_ctypes():
+ 
+     assert debug_tab.windll is None
+     assert start_card.windll is None
++
++
++def test_screen_capture_picks_up_the_chrome_that_appears_after_the_canvas_locked():
++    """A game that was still loading must not keep an uncropped canvas forever."""
++    helper = FakeHelper([window_record(width=748, height=500)])
++    _, capture = make_capture(helper, canvas_mode="auto")
++    rng = np.random.default_rng(21)
++
++    # Loading state: no title bar visible, so the canvas locks on the full frame.
++    loading = rng.integers(0, 255, (500, 748, 3), dtype=np.uint8)
++    for _ in range(capture._CANVAS_STABLE_FRAMES):
++        capture._normalize_content_frame(loading)
++    assert capture._chrome_rows == 0
++    assert capture.canvas_transform["crop_y"] == 0
++
++    # The game finished loading and now draws the title bar.
++    loaded = title_bar_frame()
++    for _ in range(capture._CANVAS_STABLE_FRAMES):
++        capture._normalize_content_frame(loaded)
++    assert capture._chrome_rows == 32
++    assert capture.canvas_transform["crop_y"] == 32
+-- 
+2.56.1
+

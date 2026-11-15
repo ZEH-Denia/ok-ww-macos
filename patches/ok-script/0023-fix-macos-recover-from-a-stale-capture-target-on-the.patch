@@ -1,0 +1,40 @@
+From 184e8b717fad4689903f3e3a97b1903b7d60c3dc Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Sun, 4 Oct 2026 21:19:05 +0800
+Subject: [PATCH 23/35] fix(macos): recover from a stale capture target on the
+ first failure
+
+Waiting for the fifth failure left the bot blind for seconds and the run failed with
+an empty screen; the target is now invalidated and re-selected immediately, and the
+id change is logged.
+---
+ ok/device/capture_methods/macos_cgwindow.py | 10 +++++++++-
+ 1 file changed, 9 insertions(+), 1 deletion(-)
+
+diff --git a/ok/device/capture_methods/macos_cgwindow.py b/ok/device/capture_methods/macos_cgwindow.py
+index ab66ebe..0355f53 100644
+--- a/ok/device/capture_methods/macos_cgwindow.py
++++ b/ok/device/capture_methods/macos_cgwindow.py
+@@ -102,10 +102,18 @@ class CGWindowListCaptureMethod(MacCanvasMapping, BaseCaptureMethod):
+                 ensure = getattr(self.mac_window, 'ensure_foreground', None)
+                 if callable(ensure):
+                     ensure(1.0)
+-            if self._capture_failures in (5, 25, 100):
++            if self._capture_failures in (1, 5, 25, 100):
++                # Re-select immediately: waiting for the poll left the bot blind for
++                # seconds (and a whole run failed) when a stale id was tracked.
+                 invalidate = getattr(self.mac_window, 'invalidate_window', None)
+                 if callable(invalidate):
+                     invalidate(failed_id)
++                refresh = getattr(self.mac_window, 'do_update_window_size', None)
++                if callable(refresh):
++                    try:
++                        refresh()
++                    except Exception as error:  # noqa: BLE001
++                        logger.debug(f'window re-selection failed: {error}')
+                 # The tracked id may be a window that has since gone away (a startup
+                 # or splash window): re-select synchronously instead of waiting for
+                 # the poll, and keep the log honest about which id is being tried.
+-- 
+2.56.1
+

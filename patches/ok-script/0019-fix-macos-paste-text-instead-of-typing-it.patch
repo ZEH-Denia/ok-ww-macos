@@ -1,0 +1,62 @@
+From a7b0283eb0e34d68c05b723c8e651f4f5718dd83 Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Sun, 4 Oct 2026 20:47:31 +0800
+Subject: [PATCH 19/35] fix(macos): paste text instead of typing it
+
+Unreal games routinely ignore the unicode key events the helper posted, so typing a
+Chinese boss name into the in-game book (the revive flow searches one) silently did
+nothing. Text now goes through the clipboard and Cmd+V, with the unicode event kept
+as a fallback. The user's clipboard content is replaced.
+---
+ ok/device/interaction_methods/macos.py | 33 ++++++++++++++++++++++++++
+ 1 file changed, 33 insertions(+)
+
+diff --git a/ok/device/interaction_methods/macos.py b/ok/device/interaction_methods/macos.py
+index 0424bb9..f2270ec 100644
+--- a/ok/device/interaction_methods/macos.py
++++ b/ok/device/interaction_methods/macos.py
+@@ -559,8 +559,41 @@ class MacForegroundInteraction(BaseInteraction):
+             time.sleep(settle_time)
+ 
+     def input_text(self, text):
++        """Type text into the game.
++
++        Unreal games routinely ignore ``keyboardSetUnicodeString`` events, which is
++        why the helper's ``text`` command is only the fallback here: pasting through
++        the clipboard is what actually works for CJK input (the revive flow searches
++        a Chinese boss name in the in-game book). The clipboard content is lost.
++        """
++        if not text:
++            return
++        if self._paste_text(text):
++            return
+         self._run("text", text)
+ 
++    def _paste_text(self, text: str) -> bool:
++        import subprocess
++
++        try:
++            subprocess.run(['pbcopy'], input=str(text).encode('utf-8'), check=True, timeout=5)
++        except Exception as error:  # noqa: BLE001 - fall back to the unicode event
++            logger.debug(f'pbcopy failed, typing the text instead: {error}')
++            return False
++        try:
++            self._run("key", "down", "cmd")
++            self._run("key", "press", "v", 30)
++        except Exception as error:  # noqa: BLE001
++            logger.debug(f'paste failed: {error}')
++            return False
++        finally:
++            try:
++                self._run("key", "up", "cmd")
++            except Exception:  # noqa: BLE001
++                pass
++        logger.info(f'pasted text into the game ({len(str(text))} chars)')
++        return True
++
+     def should_capture(self):
+         # While a task owns the session, keep the game in front instead of
+         # freezing the loop every time another app steals focus.
+-- 
+2.56.1
+

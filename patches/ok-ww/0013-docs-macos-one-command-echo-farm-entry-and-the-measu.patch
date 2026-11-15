@@ -1,0 +1,49 @@
+From 28f44212fb9eb766a4a16c16d12726d68cfa7d69 Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Sun, 4 Oct 2026 19:56:44 +0800
+Subject: [PATCH 13/48] docs(macos): one-command echo farm entry and the
+ measured combat template gap
+
+---
+ ...77\347\224\250\350\257\264\346\230\216.md" | 25 +++++++++++++++++++
+ 1 file changed, 25 insertions(+)
+
+diff --git "a/docs/macos/\344\275\277\347\224\250\350\257\264\346\230\216.md" "b/docs/macos/\344\275\277\347\224\250\350\257\264\346\230\216.md"
+index 70313e6..b396679 100644
+--- "a/docs/macos/\344\275\277\347\224\250\350\257\264\346\230\216.md"
++++ "b/docs/macos/\344\275\277\347\224\250\350\257\264\346\230\216.md"
+@@ -67,6 +67,31 @@ macOS 的自动化需要两个 TCC 权限，**授权后必须完整退出并重
+ **关于 `Teleport to Boss`**：它的 F2 图鉴传送流程在当前客户端版本上部分按钮模板对不上
+ （`boss_proceed` 等书页元素实测 0 匹配，客户端版本比模板新），而且「战歌重奏」有每周领取上限
+ （本账号实测 `0/3`，打完也不掉声骸）。所以现在保持 `No`，用副本循环最稳。
++### 一键进入无音区并挂机（推荐用法）
++
++菜单模板对不上当前客户端，于是加了一条**用 OCR 认文字**的导航通道（实测简中界面识别置信度
++1.00），把「进副本」这一步变成一条命令：
++
++```bash
++cd ~/Desktop/okww-mac/ok-ww
++# 自动走 F2 → 无音清剿 → 直接挑战 → 开启挑战，然后开始刷声骸（30 分钟）
++../.venv/bin/python scripts/macos_farm_echo.py --minutes 30
++# 已经在副本里就跳过进本流程
++../.venv/bin/python scripts/macos_farm_echo.py --minutes 30 --skip-enter
++# 看看屏幕上有哪些可点的文字（排查菜单用）
++../.venv/bin/python scripts/macos_menu_click.py --list
++# 点某个文字（例如手动进指定副本）
++../.venv/bin/python scripts/macos_menu_click.py --text 无音清剿 --click
++# 大世界挂机：自动战斗 + 自动拾取（会自己走位找怪）
++../.venv/bin/python scripts/macos_world_farm.py --minutes 10
++```
++
++> **实测已打通**：OCR 进本 → 任务 `in_realm: True` → 认出队伍三人（绯雪/洛瑟菈/穗穗）→
++> 进入战斗 → 切人（Healer↔SubDps）→ 伤害数字与敌人血条确实变化，且**输入跳过 0 次**。
++> 剩下的瓶颈是**清怪效率**：任务里 fort（共鸣回路）、协奏值、「按 F 吸收」这批小模板在当前
++> 客户端上匹配度极低（实测 `f_break` 0.05、`pick_up_f_hcenter_vcenter` 0.06，
++> 而门槛是 0.8），技能轮转与吸声骸因此变迟钝 —— 需要在真机画面上重新标定这批阈值。
++
+ 
+ ---
+ 
+-- 
+2.56.1
+

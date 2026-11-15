@@ -1,0 +1,39 @@
+From 92322d1b993aa2061dae207c31d6880990bbeeb6 Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Mon, 5 Oct 2026 13:55:36 +0800
+Subject: [PATCH 31/35] fix(macos): do not read the DX11 option when it is
+ hidden
+
+Hiding 'Launch with DX11' on macOS broke the Start Game button: start_device() read that
+global config unconditionally and raised 'Can not find global config Launch with DX11',
+so the app could not launch the game at all. The DX11 switches only apply to the Windows
+build, so the read now happens there. Audited the other hidden options for the same
+mistake - none of them are read anywhere else.
+---
+ ok/core/start_controller.py | 10 +++++++---
+ 1 file changed, 7 insertions(+), 3 deletions(-)
+
+diff --git a/ok/core/start_controller.py b/ok/core/start_controller.py
+index d0a16f5..4efb08c 100644
+--- a/ok/core/start_controller.py
++++ b/ok/core/start_controller.py
+@@ -212,9 +212,13 @@ class StartController:
+             if path:
+                 logger.info(f"starting game {path}")
+                 args = None
+-                dx11_config = og.global_config.get_config('Launch with DX11')
+-                if dx11_config and dx11_config.get('Launch with DX11'):
+-                    args = "-dx11 -d3d11 -force-d3d11"
++                # The DX11 switches only apply to the Windows build, and the option is
++                # hidden elsewhere - reading it unconditionally made "Start Game" raise
++                # "Can not find global config Launch with DX11" on macOS.
++                if device['device'] == "windows":
++                    dx11_config = og.global_config.get_config('Launch with DX11')
++                    if dx11_config and dx11_config.get('Launch with DX11'):
++                        args = "-dx11 -d3d11 -force-d3d11"
+                 if device['device'] == "windows":
+                     launch_arguments = (self.config.get('windows') or {}).get('launch_arguments')
+                     if callable(launch_arguments):
+-- 
+2.56.1
+

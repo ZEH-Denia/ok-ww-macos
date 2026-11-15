@@ -1,0 +1,222 @@
+From b67ca3f0b4a2f80ff1333c4efb671acd44f2e057 Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Mon, 5 Oct 2026 13:46:30 +0800
+Subject: [PATCH 30/35] feat(macos): make the app read like a Mac, and hide
+ what cannot work here
+
+Settings and notifications only make sense on Windows in places, so the Mac build now
+hides instead of showing dead switches:
+
+* Basic Options drops Use DirectML, minimize-to-system-tray, mute-while-background,
+  auto-resize-game-window, Launch with DX11 and Kill Launcher After Start - none of them
+  have an implementation here (there is no system tray on macOS, and the client window is
+  not resized).
+* Notifications drop the QQ/WeChat desktop automation entries, which drive Windows UI.
+* Because the Windows notifier owns a Win32 window, macOS had no notifier at all: a Mac
+  one now plays a system sound and bounces the app's Dock icon, the way a Mac app asks for
+  attention (no AppleScript - that would spawn a UI process per notification).
+* The GUI uses the macOS system font instead of the Windows-flavoured default.
+
+The one test that covers the Windows launcher's Kill Launcher option is now skipped off
+Windows, since the option does not exist there.
+---
+ ok/notification/manager.py  | 10 ++++++--
+ ok/notification/system.py   | 47 +++++++++++++++++++++++++++++++++++++
+ ok/ui/qt/util/app.py        | 11 +++++++++
+ ok/util/GlobalConfig.py     | 34 +++++++++++++++++++++++++++
+ tests/test_global_config.py |  3 +++
+ 5 files changed, 103 insertions(+), 2 deletions(-)
+
+diff --git a/ok/notification/manager.py b/ok/notification/manager.py
+index db678cd..8b88e3c 100644
+--- a/ok/notification/manager.py
++++ b/ok/notification/manager.py
+@@ -35,8 +35,14 @@ class NotificationManager:
+         self.app_name = str(app_name or 'ok-script')
+         self.app_icon = str(app_icon or '')
+         if system_notifier is _DEFAULT_SYSTEM_NOTIFIER:
+-            from ok.notification.system import WindowsSystemNotifier
+-            system_notifier = WindowsSystemNotifier(self.app_name, self.app_icon)
++            if sys.platform == "darwin":
++                from ok.notification.system import MacSystemNotifier
++
++                system_notifier = MacSystemNotifier(self.app_name, self.app_icon)
++            else:
++                from ok.notification.system import WindowsSystemNotifier
++
++                system_notifier = WindowsSystemNotifier(self.app_name, self.app_icon)
+         self.system_notifier = system_notifier
+         self.ocr = NotificationPPOCR(executor.ocr_lib)
+         self.pipeline = NotificationPipeline(self._send, exit_event=exit_event, interval=5)
+diff --git a/ok/notification/system.py b/ok/notification/system.py
+index 89806cd..fa33987 100644
+--- a/ok/notification/system.py
++++ b/ok/notification/system.py
+@@ -3,6 +3,8 @@
+ from __future__ import annotations
+ 
+ import os
++import subprocess
++from pathlib import Path
+ import re
+ import tempfile
+ import threading
+@@ -75,6 +77,51 @@ def _delete_tray_icon(hwnd):
+     return bool(ctypes.windll.shell32.Shell_NotifyIconW(0x2, ctypes.byref(data)))  # NIM_DELETE
+ 
+ 
++class MacSystemNotifier:
++    """Notify on macOS the native way: a system sound, plus a Dock bounce.
++
++    The Windows notifier owns a Win32 window and a tray icon; neither exists here, and
++    an AppleScript notification would spawn a UI process per call (which piles up tiles
++    in the Dock - see the pitfalls note). Playing a system sound with ``afplay`` and
++    asking the app to bounce its Dock icon covers what the player actually needs: an
++    audible cue that the run ended or went wrong.
++    """
++
++    def __init__(self, app_name="ok-script", app_icon=None):
++        self.app_name = str(app_name or "ok-script")
++        self.app_icon = app_icon
++        self.sound = "/System/Library/Sounds/Glass.aiff"
++        self.error_sound = "/System/Library/Sounds/Basso.aiff"
++
++    def show(self, title, message, error=False):
++        played = self._play(self.error_sound if error else self.sound)
++        self._bounce()
++        logger.info(f'macOS notification: {title} | {message}')
++        return played
++
++    def _play(self, path):
++        if not Path(path).is_file():
++            return False
++        try:
++            subprocess.Popen(["afplay", path],
++                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
++            return True
++        except Exception as error:  # noqa: BLE001 - a missing sound must not break a task
++            logger.debug(f'afplay failed: {error}')
++            return False
++
++    def _bounce(self):
++        """Make our own Dock icon jump, the way a Mac app draws attention."""
++        try:
++            from AppKit import NSApplication, NSInformationalRequest
++
++            application = NSApplication.sharedApplication()
++            if application is not None:
++                application.requestUserAttention_(NSInformationalRequest)
++        except Exception as error:  # noqa: BLE001 - headless runs have no app object
++            logger.debug(f'Dock bounce unavailable: {error}')
++
++
+ class WindowsSystemNotifier:
+     """Own a hidden Win32 window and notification-area icon."""
+ 
+diff --git a/ok/ui/qt/util/app.py b/ok/ui/qt/util/app.py
+index 8c16238..726e41a 100644
+--- a/ok/ui/qt/util/app.py
++++ b/ok/ui/qt/util/app.py
+@@ -22,6 +22,17 @@ def init_app_config():
+     app.setAttribute(Qt.AA_UseHighDpiPixmaps)
+     app.setAttribute(Qt.AA_DontCreateNativeWidgetSiblings)
+ 
++    # macOS 原生观感：用系统 UI 字体（中文自动落到苹方），并按系统语言规则排字，
++    # 而不是让 Windows 11 风格的默认字体决定中文的观感。
++    if sys.platform == 'darwin':
++        from PySide6.QtGui import QFont, QFontDatabase
++
++        system_font = QFontDatabase.systemFont(QFontDatabase.GeneralFont)
++        if system_font.pointSize() > 0:
++            app.setFont(system_font)
++        app.setStyleSheet('QToolTip { padding: 2px 6px; }')
++        logger.debug(f'macOS system font: {system_font.family()} {system_font.pointSize()}pt')
++
+     locale = cfg.get(cfg.language).value
+     translator = FluentTranslator(locale)
+     app.installTranslator(translator)
+diff --git a/ok/util/GlobalConfig.py b/ok/util/GlobalConfig.py
+index 56d4eaa..6f95e0c 100644
+--- a/ok/util/GlobalConfig.py
++++ b/ok/util/GlobalConfig.py
+@@ -1,4 +1,5 @@
+ import os
++import sys
+ import threading
+ 
+ from ok.core.icons import Icon
+@@ -72,6 +73,33 @@ _basic_options_type = {'Use DirectML': {'type': "drop_down", 'options': ['Auto',
+ _basic_options_description = {'Use DirectML': 'Use GPU to Improve Performance',
+                               'Start/Stop': 'HotKey',
+                               'Trigger Interval': 'Increase Delay between Trigger Tasks to Reduce CPU/GPU Usage(Milliseconds)'}
++# Options that only mean something in the Windows build. Hiding them keeps the settings
++# page honest on a Mac instead of offering switches that do nothing.
++WINDOWS_ONLY_BASIC_OPTIONS = (
++    'Use DirectML',                              # Windows GPU backend
++    'Minimize Window to System Tray when Closing',  # there is no system tray on macOS
++    'Mute Game while in Background',             # needs the Windows audio session API
++    'Auto Resize Game Window',                   # the Mac client window is not resized
++    'Launch with DX11',
++    KILL_LAUNCHER_AFTER_START,                   # the Windows launcher does not exist
++)
++# Desktop-automation notifications drive Windows UI (QQ/WeChat windows).
++WINDOWS_ONLY_NOTIFICATION_OPTIONS = (
++    QQ_NOTIFICATION_ENABLED, QQ_NICKNAME,
++    WECHAT_NOTIFICATION_ENABLED, WECHAT_NICKNAME,
++)
++
++
++def _hide_windows_only(default, config_type, description, keys):
++    if sys.platform == 'win32':
++        return default, config_type, description
++    for key in keys:
++        default.pop(key, None)
++        config_type.pop(key, None)
++        description.pop(key, None)
++    return default, config_type, description
++
++
+ _blur_options_default = {'Enable Blur': False, 'Blur Algorithm': 'Inpaint', 'Blur Interval': 1}
+ _blur_options_type = {
+     'Enable Blur': {'sub_configs': {True: ['Blur Algorithm', 'Blur Interval']}},
+@@ -89,6 +117,8 @@ def create_basic_options(enable_blur=False):
+     default = dict(_basic_options_default)
+     config_type = dict(_basic_options_type)
+     description = dict(_basic_options_description)
++    default, config_type, description = _hide_windows_only(
++        default, config_type, description, WINDOWS_ONLY_BASIC_OPTIONS)
+     if enable_blur:
+         default.update(_blur_options_default)
+         config_type.update(_blur_options_type)
+@@ -128,6 +158,10 @@ def create_notification_options():
+         WECHAT_NOTIFICATION_ENABLED: False,
+         WECHAT_NICKNAME: '',
+     }
++    config_type = {}
++    description = {}
++    default, config_type, description = _hide_windows_only(
++        default, config_type, description, WINDOWS_ONLY_NOTIFICATION_OPTIONS)
+     config_type = {
+         DISCORD_NOTIFICATION_ENABLED: {'sub_configs': {True: [DISCORD_WEBHOOK]}},
+         DISCORD_WEBHOOK: {
+diff --git a/tests/test_global_config.py b/tests/test_global_config.py
+index eda9cb6..d8930a3 100644
+--- a/tests/test_global_config.py
++++ b/tests/test_global_config.py
+@@ -1,3 +1,4 @@
++import sys
+ import unittest
+ import tempfile
+ import os
+@@ -167,6 +168,8 @@ class TestBasicOptions(unittest.TestCase):
+ 
+             self.assertIsNone(create_app_launcher_options(pyappify_module))
+ 
++    @unittest.skipUnless(sys.platform == 'win32',
++                         'the app launcher and its Kill Launcher option only exist on Windows')
+     def test_app_launcher_options_update_pyappify_config(self):
+         with tempfile.TemporaryDirectory() as folder:
+             config_path = os.path.join(folder, 'app.json')
+-- 
+2.56.1
+

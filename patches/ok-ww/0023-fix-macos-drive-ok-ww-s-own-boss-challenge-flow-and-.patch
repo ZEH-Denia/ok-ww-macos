@@ -1,0 +1,303 @@
+From 9c06c1133c646521c72ade879c995485c3fa66f4 Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Sun, 4 Oct 2026 21:31:17 +0800
+Subject: [PATCH 23/48] fix(macos): drive ok-ww's own boss-challenge flow, and
+ wait for the foreground
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Two things were wrong for 4C farming:
+
+* ok-ww's own teleport flow aborted at boss_proceed (the 直接挑战 button) because that
+  template does not match the App Store client - measured 0.0 against 1.00 for the
+  same button read by OCR. boss_proceed, team_start_challenge and the team-dialog
+  markers now fall back to reading their labels, so the task reaches the arena, picks
+  the configured level (upstream already selects it by OCR) and starts the fight.
+* the character stood still because macOS input is foreground-only: when another
+  window owns the focus the executor pauses and a task that was started then does
+  nothing at all. The runners now bring the game forward and wait for it, reporting
+  the wait instead of silently idling.
+---
+ scripts/macos_dry_run.py | 34 +++++++++++++++++
+ scripts/macos_farm_4c.py | 34 +++++++++++++++++
+ scripts/macos_ui.py      | 25 +++++++++++--
+ src/task/BaseWWTask.py   | 80 +++++++++++++++++++++++++++++++++++-----
+ 4 files changed, 161 insertions(+), 12 deletions(-)
+
+diff --git a/scripts/macos_dry_run.py b/scripts/macos_dry_run.py
+index ee867a8..c50c968 100644
+--- a/scripts/macos_dry_run.py
++++ b/scripts/macos_dry_run.py
+@@ -70,6 +70,37 @@ def summarise(log_path: Path, started_at: float, task_name: str) -> None:
+         print(f'  {line.strip()[:150]}')
+ 
+ 
++def wait_for_game_foreground(timeout: float = 20.0) -> bool:
++    """Block until the game window owns the foreground.
++
++    Input is foreground-only on macOS, so a task started while another window has
++    focus does nothing at all - the executor pauses and the character just stands
++    there. Waiting here turns that silent no-op into a visible, reported wait.
++    """
++    import threading
++    import time as _time
++
++    import config as okww_config
++    from ok.platform.macos.helper import MacOSHelper
++    from ok.platform.macos.window import MacWindow
++
++    config = okww_config.config.get('macos') or {}
++    window = MacWindow(threading.Event(), bundle_id=config.get('bundle_id'),
++                       owner_name=config.get('owner_name'), poll_interval=0.5)
++    helper = MacOSHelper()
++    deadline = _time.time() + timeout
++    try:
++        while _time.time() < deadline:
++            if window.is_foreground():
++                return True
++            print('  等待游戏窗口回到前台（macOS 只能向前台窗口发按键）…')
++            window.bring_to_front()
++            _time.sleep(2.0)
++        return window.is_foreground()
++    finally:
++        window.stop()
++
++
+ def main() -> int:
+     args = parse_args()
+     task_name = args.task
+@@ -77,6 +108,9 @@ def main() -> int:
+ 
+     from ok import og, run_task
+ 
++    if not wait_for_game_foreground():
++        print('⚠️ 游戏一直不在前台：任务不会发按键（先把游戏切到前台）')
++
+     started_at = time.time()
+     result = {'error': None}
+ 
+diff --git a/scripts/macos_farm_4c.py b/scripts/macos_farm_4c.py
+index a45a7f9..7806f3d 100644
+--- a/scripts/macos_farm_4c.py
++++ b/scripts/macos_farm_4c.py
+@@ -106,6 +106,37 @@ def settle_round() -> None:
+         driver.close()
+ 
+ 
++def wait_for_game_foreground(timeout: float = 20.0) -> bool:
++    """Block until the game window owns the foreground.
++
++    Input is foreground-only on macOS, so a task started while another window has
++    focus does nothing at all - the executor pauses and the character just stands
++    there. Waiting here turns that silent no-op into a visible, reported wait.
++    """
++    import threading
++    import time as _time
++
++    import config as okww_config
++    from ok.platform.macos.helper import MacOSHelper
++    from ok.platform.macos.window import MacWindow
++
++    config = okww_config.config.get('macos') or {}
++    window = MacWindow(threading.Event(), bundle_id=config.get('bundle_id'),
++                       owner_name=config.get('owner_name'), poll_interval=0.5)
++    helper = MacOSHelper()
++    deadline = _time.time() + timeout
++    try:
++        while _time.time() < deadline:
++            if window.is_foreground():
++                return True
++            print('  等待游戏窗口回到前台（macOS 只能向前台窗口发按键）…')
++            window.bring_to_front()
++            _time.sleep(2.0)
++        return window.is_foreground()
++    finally:
++        window.stop()
++
++
+ def fight(seconds: float, started_at: float, log_path: Path) -> None:
+     """Run the real farm task in the arena, restarting it if it stops early.
+ 
+@@ -117,6 +148,9 @@ def fight(seconds: float, started_at: float, log_path: Path) -> None:
+     """
+     from ok import og, run_task
+ 
++    if not wait_for_game_foreground():
++        print('   ⚠️ 游戏一直不在前台，任务不会动作（先切到游戏窗口再跑）')
++
+     attempts = 0
+     deadline = time.time() + seconds
+     while time.time() < deadline and attempts < 3:
+diff --git a/scripts/macos_ui.py b/scripts/macos_ui.py
+index 6944c09..e478429 100644
+--- a/scripts/macos_ui.py
++++ b/scripts/macos_ui.py
+@@ -173,9 +173,8 @@ class Driver:
+             print(f'  {label}：已经在目标场景里，跳过')
+             return True
+         if leave_first:
+-            # The guidebook does not open inside an instance, and a pending dialog
+-            # would swallow the menu key too.
+-            self.leave_current_instance()
++            # The guidebook does not open behind an overlay, so start from the world.
++            self.ensure_world()
+         last_key = None
+         for index, step in enumerate(steps):
+             step_label, key, text, wait = step[:4]
+@@ -257,6 +256,26 @@ class Driver:
+             cleared = True
+         return cleared
+ 
++    def ensure_world(self, attempts=4) -> bool:
++        """Close whatever overlay is on screen until the open world is visible.
++
++        A failed run can leave an overlay behind (a team dialog, a cleared instance,
++        the book), and the next run then fails at its first step because the menu key
++        goes to that overlay instead of the game - which is why navigation looked
++        flaky. This clears any of them, whatever it is.
++        """
++        for _ in range(max(1, attempts)):
++            if self.in_world():
++                return True
++            if self.in_instance():
++                self.leave_current_instance()
++            self.clear_blocking_dialog(prefer_leave=True)
++            self.press('esc', wait=1.5)
++            self.clear_blocking_dialog(prefer_leave=True)
++            if self.wait_for_world(timeout=12.0):
++                return True
++        return self.in_world()
++
+     def in_world(self, texts=None):
+         """True when the open-world HUD is up (health / level readouts are present).
+ 
+diff --git a/src/task/BaseWWTask.py b/src/task/BaseWWTask.py
+index 171c7c5..2a3e4df 100644
+--- a/src/task/BaseWWTask.py
++++ b/src/task/BaseWWTask.py
+@@ -127,6 +127,45 @@ class BaseWWTask(BaseTask):
+     # dialog, so the automatic pickup only reacts to these words.
+     PICK_UP_TEXT = ['吸收', 'Absorb']
+ 
++    # Buttons whose templates are older than the installed client, with the labels the
++    # current client shows instead. Used only when the template lookup finds nothing.
++    _OCR_BUTTON_TEXTS = {
++        'boss_proceed': ['直接挑战', '前往挑战', '挑战'],
++        'team_start_challenge': ['开启挑战', '单人挑战', '开始挑战'],
++        'fast_travel_custom': ['快速编队'],
++        'gray_teleport': ['传送'],
++        'remove_custom': ['取消'],
++        'team_close': ['快速编队', '关闭'],
++        'gray_book_boss': ['讨伐强敌'],
++        'gray_book_all_monsters': ['残象聚落', '梦魇夜除'],
++    }
++
++    def ocr_buttons(self, name, box=None, raise_if_not_found=False):
++        """Locate a button by reading its label (macOS fallback).
++
++        Measured on the live client: boss_proceed matches at 0.0 while the button it
++        stands for (直接挑战) reads at 1.00 through OCR. Without this the whole
++        teleport flow aborted with "can't find boss_proceed", so the task never
++        reached the boss and the character just stood in the instance.
++        """
++        labels = self._OCR_BUTTON_TEXTS.get(name)
++        if not labels:
++            return None
++        try:
++            if box is None and name in ('boss_proceed',):
++                box = self.box_of_screen(0.9113, 0.229, 0.9613, 0.861)
++            for label in labels:
++                found = self.ocr(box=box, match=re.compile(re.escape(label)))
++                if found:
++                    boxes = found if isinstance(found, list) else [found]
++                    result = [Box(item.x, item.y, item.width, item.height, 0.9, name) for item in boxes]
++                    logger.info(f'OCR fallback found {name} as «{label}» x{len(result)}')
++                    if raise_if_not_found or result:
++                        return result
++        except Exception as error:  # noqa: BLE001 - fallback must not break callers
++            logger.debug(f'OCR button lookup for {name} failed: {error}')
++        return None
++
+     def pick_up_text(self):
+         """The words that mean "absorb this drop" in the configured language."""
+         return self.config.get('Pick Up White List') or self.PICK_UP_TEXT
+@@ -1181,7 +1220,15 @@ class BaseWWTask(BaseTask):
+         )
+ 
+     def click_team_challenge(self):
+-        self.wait_click_feature('team_start_challenge', raise_if_not_found=True, click_after_delay=0.5, after_sleep=1)
++        try:
++            self.wait_click_feature('team_start_challenge', raise_if_not_found=True,
++                                    click_after_delay=0.5, after_sleep=1)
++        except Exception as error:  # noqa: BLE001 - the button template misses on macOS
++            logger.info(f'team_start_challenge template missed ({error}), clicking by label')
++            found = self.ocr_buttons('team_start_challenge', raise_if_not_found=True)
++            if not found:
++                raise
++            self.click_box(found[0], after_sleep=2)
+         self.wait_click_skip_dialog_confirm()
+ 
+     def wait_click_travel(self):
+@@ -1251,7 +1298,10 @@ class BaseWWTask(BaseTask):
+             to_click_y = calib_y
+             item_h = calib_item_h
+             self.click(bar_x, to_click_y, after_sleep=1)
+-        btns = self.find_feature('boss_proceed', box=self.box_of_screen(0.9113, 0.229, 0.9613, 0.861), threshold=0.8)
++        boss_box = self.box_of_screen(0.9113, 0.229, 0.9613, 0.861)
++        btns = self.find_feature('boss_proceed', box=boss_box, threshold=0.8)
++        if not btns:
++            btns = self.ocr_buttons('boss_proceed', box=boss_box)
+         # adaptive retry: closed-loop correction for residual underscroll (found 3/4 with low max_y)
+         if not target_index > -1 and btns and len(btns) in (3, 4) and structure and serial_number > container_max_rows:
+             max_y = max(b.y / self.height for b in btns)
+@@ -1259,8 +1309,8 @@ class BaseWWTask(BaseTask):
+                 retry_y = min(to_click_y + item_h * 0.55, bar_bottom) if 'item_h' in locals() and item_h else min(
+                     to_click_y + 0.018, bar_bottom)
+                 self.click(bar_x, retry_y, after_sleep=1)
+-                btns = self.find_feature('boss_proceed', box=self.box_of_screen(0.9113, 0.229, 0.9613, 0.861),
+-                                         threshold=0.8)
++                btns = self.find_feature('boss_proceed', box=boss_box, threshold=0.8) \
++                    or self.ocr_buttons('boss_proceed', box=boss_box)
+         if not btns:
+             raise Exception("can't find boss_proceed")
+         if target_index > -1:
+@@ -1274,8 +1324,8 @@ class BaseWWTask(BaseTask):
+                 calib_y2 = min(bar_top + (calib_h2 / total_number) * serial_number + calib_cross2 * header_h,
+                                bar_bottom) if total_number else bar_bottom
+                 self.click(bar_x, calib_y2, after_sleep=1)
+-                btns = self.find_feature('boss_proceed', box=self.box_of_screen(0.9113, 0.229, 0.9613, 0.861),
+-                                         threshold=0.8)
++                btns = self.find_feature('boss_proceed', box=boss_box, threshold=0.8) \
++                    or self.ocr_buttons('boss_proceed', box=boss_box)
+                 if not btns:
+                     raise Exception("can't find boss_proceed after scroll")
+                 target = max(btns, key=lambda box: box.y)
+@@ -1283,9 +1333,21 @@ class BaseWWTask(BaseTask):
+             target = max(btns, key=lambda box: box.y)
+         self.draw_boxes(boxes=target, color="red")
+         self.click(target, after_sleep=1)
+-        feature = self.wait_feature(['fast_travel_custom', 'gray_teleport', 'remove_custom', 'team_close'], time_out=10,
+-                                    settle_time=0.5, raise_if_not_found=True)
+-        return feature.name == 'team_close'
++        try:
++            feature = self.wait_feature(
++                ['fast_travel_custom', 'gray_teleport', 'remove_custom', 'team_close'],
++                time_out=6, settle_time=0.5, raise_if_not_found=True)
++            return feature.name == 'team_close'
++        except Exception as error:  # noqa: BLE001 - fall back to reading the dialog
++            logger.info(f'team dialog templates missed ({error}), reading it with OCR')
++            for name in ('fast_travel_custom', 'gray_teleport', 'remove_custom', 'team_close'):
++                found = self.ocr_buttons(name, raise_if_not_found=True)
++                if found:
++                    if name == 'team_close':
++                        return True
++                    self.click_box(found[0], after_sleep=1.5)
++                    return False
++            raise
+ 
+     def change_time_to_night(self):
+         logger.info('change time to night')
+-- 
+2.56.1
+

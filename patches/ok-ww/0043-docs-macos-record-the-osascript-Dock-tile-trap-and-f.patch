@@ -1,0 +1,187 @@
+From 5350bd5268d101309bf98da13dea97b3647e3719 Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Sun, 4 Oct 2026 23:56:49 +0800
+Subject: [PATCH 43/48] docs(macos): record the osascript Dock-tile trap, and
+ focus windows without it
+
+Focusing the game/GUI by calling System Events left an orphan Dock tile per call (ten
+calls, ten tiles) and the player saw the Dock fill up with DSH icons. The GUI click
+helper focuses by activating through the helper or by clicking the title bar instead,
+and the pitfall note records the cause and the killall Dock cleanup.
+---
+ docs/macos/macos-pitfalls-2026-07-25.md |  15 +++
+ scripts/install_macos.sh                |   5 +
+ scripts/macos_gui_click.py              | 119 ++++++++++++++++++++++++
+ 3 files changed, 139 insertions(+)
+ create mode 100644 scripts/macos_gui_click.py
+
+diff --git a/docs/macos/macos-pitfalls-2026-07-25.md b/docs/macos/macos-pitfalls-2026-07-25.md
+index 003677a..5d5bd1a 100644
+--- a/docs/macos/macos-pitfalls-2026-07-25.md
++++ b/docs/macos/macos-pitfalls-2026-07-25.md
+@@ -8,6 +8,21 @@
+ 
+ 本文记录本轮实机调试中已经出现过的问题、根因、修复方向和必须保留的安全边界。
+ 
++## 0. 用 osascript 抢前台会在 Dock 里刷出一堆幽灵图标（2026-10-04）
++
++为了让 OK-WW 窗口到前台，脚本里反复调用
++`osascript -e 'tell application "System Events" to set frontmost of ...'`。
++**每一次调用都会让 LaunchServices 启动一次 System Events**，而每个这样的进程都会在
++Dock 里留下一个"孤儿图块"；因为调用方是 DSH，这些图块显示成 DSH 图标，越积越多
++（实测 10 次调用 → 10 个图块），把 Dock 里真正的图标挤到最小尺寸。用户会直接看到这个现象。
++
++**改成 / 恢复方式**：
++- 抢前台用 `ok-macos-helper activate <pid>`（直接走 NSRunningApplication，不经过 System Events），
++  失败再退回 `open -b <bundle id>`。见 `scripts/macos_gui_click.py::activate_app`。
++- 或者干脆**点窗口标题栏**（鼠标事件直接进窗口服务器，本身就会把窗口带到前台），
++  这条对没有 bundle 的 Qt/Qt-python 窗口也有效。
++- 已经攒下的幽灵图块：`killall Dock`（Dock 会自动重启，只清图块，不影响应用）。
++
+ ## 1. 最严重的误操作：未验证页面就点击固定坐标
+ 
+ ### 现象
+diff --git a/scripts/install_macos.sh b/scripts/install_macos.sh
+index 051b624..78c580c 100755
+--- a/scripts/install_macos.sh
++++ b/scripts/install_macos.sh
+@@ -55,6 +55,11 @@ mkdir -p "$TARGET"
+ RSYNC_EXCLUDES=(
+   --exclude '.git/' --exclude '__pycache__/' --exclude '*.pyc'
+   --exclude 'logs/' --exclude 'screenshots/' --exclude 'cache/onnxruntime/'
++  # cache/macos/ holds the compiled helper and its swift-module-cache. The .pcm files
++  # bake in the absolute module-cache path, so syncing them makes the FIRST helper
++  # build in the target tree fail with "missing required module 'SwiftShims'" (and the
++  # binary is best rebuilt per tree anyway).
++  --exclude 'cache/macos/'
+   --exclude 'tests/images/' --exclude '.venv/' --exclude 'configs/'
+ )
+ 
+diff --git a/scripts/macos_gui_click.py b/scripts/macos_gui_click.py
+new file mode 100644
+index 0000000..ebbb7a8
+--- /dev/null
++++ b/scripts/macos_gui_click.py
+@@ -0,0 +1,119 @@
++"""Click a GUI control by its label, using the window image to find it.
++
++Absolute screen coordinates go stale as soon as the window moves, which made earlier
++checks report failures that were really misses. This resolves the window position and
++the label position together.
++"""
++from __future__ import annotations
++
++import argparse
++import json
++import subprocess
++import sys
++import time
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parents[1]
++sys.path.insert(0, str(ROOT))
++sys.path.insert(0, str(ROOT.parent / 'ok-script'))
++
++HELPER = ROOT / 'cache' / 'macos' / 'ok-macos-helper'
++
++
++def windows() -> list[dict]:
++    out = subprocess.run([str(HELPER), 'list'], capture_output=True, text=True, timeout=25).stdout
++    return json.loads(out or '[]')
++
++
++def find_window(title_part: str) -> dict | None:
++    for item in windows():
++        if title_part in str(item.get('title', '')):
++            return item
++    return None
++
++
++def activate_app(window: dict) -> None:
++    """Bring the target window's app forward without routing through System Events.
++
++    ``osascript -e 'tell application "System Events" to set frontmost of ...'`` makes
++    LaunchServices launch System Events on every call, and the Dock appends an orphan
++    tile for each of those launches (measured: 10 calls -> 10 tiles). On a farm loop
++    that retries every ~2s this filled the Dock with hundreds of ghost icons and
++    shrank every real icon to the minimum size. The helper's ``activate`` goes
++    straight to NSRunningApplication, so no launch request is made.
++    """
++    pid = int(window['pid'])
++    if subprocess.run([str(HELPER), 'activate', str(pid)],
++                      capture_output=True).returncode == 0:
++        return
++    # NSRunningApplication activation is refused when the calling process is a known
++    # TCC client without Accessibility, so fall back the way ok-script does:
++    # LaunchServices activation needs no permission, and `open` on a bundle the Dock
++    # already knows does not add a tile.
++    bundle_id = window.get('bundleIdentifier')
++    if bundle_id:
++        subprocess.run(['open', '-b', str(bundle_id)], capture_output=True)
++
++
++def grab(window: dict):
++    """Window image via screencapture -l, falling back to the in-process capture.
++
++    The Qt window comes back empty from the in-process path (measured), while
++    screencapture reads it fine.
++    """
++    import tempfile
++
++    import cv2
++
++    from ok.platform.macos.cgwindow import capture_window_image
++
++    path = Path(tempfile.mkdtemp()) / 'window.png'
++    subprocess.run(['screencapture', '-x', '-l', str(window['windowID']), str(path)],
++                   capture_output=True)
++    if path.is_file():
++        image = cv2.imread(str(path))
++        if image is not None:
++            return image
++    return capture_window_image(int(window['windowID']))
++
++
++def click_label(title_part: str, label: str, dry_run: bool = False) -> bool:
++    from onnxocr.onnx_paddleocr import ONNXPaddleOcr
++
++    window = find_window(title_part)
++    if window is None:
++        print(f'找不到窗口 {title_part}')
++        return False
++    image = grab(window)
++    if image is None:
++        print('抓帧失败')
++        return False
++    lib = ONNXPaddleOcr(use_npu=False, use_openvino=False)
++    result = lib.ocr(image)
++    items = result[0] if result and isinstance(result[0], list) and result[0] and isinstance(result[0][0], (list, tuple)) else result or []
++    for item in items:
++        text = str(item[1][0])
++        if label in text:
++            xs = [point[0] for point in item[0]]
++            ys = [point[1] for point in item[0]]
++            # The image is capture_scale times the point size of the window.
++            scale_x, scale_y = image.shape[1] / window['width'], image.shape[0] / window['height']
++            x = window['x'] + (sum(xs) / len(xs)) / scale_x
++            y = window['y'] + (sum(ys) / len(ys)) / scale_y
++            print(f'找到「{text}」@ 屏幕 ({x:.0f},{y:.0f})')
++            if not dry_run:
++                activate_app(window)
++                time.sleep(0.8)
++                subprocess.run([str(HELPER), 'mouse', 'click', str(round(x)), str(round(y))], capture_output=True)
++            return True
++    print(f'窗口里没找到「{label}」')
++    return False
++
++
++if __name__ == '__main__':
++    parser = argparse.ArgumentParser()
++    parser.add_argument('label')
++    parser.add_argument('--window', default='OK-WW')
++    parser.add_argument('--dry-run', action='store_true')
++    args = parser.parse_args()
++    sys.exit(0 if click_label(args.window, args.label, args.dry_run) else 1)
+-- 
+2.56.1
+

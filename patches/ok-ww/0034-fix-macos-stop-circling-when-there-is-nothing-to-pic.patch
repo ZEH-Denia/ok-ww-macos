@@ -1,0 +1,255 @@
+From f76afb8996e9c459a19c3fd22169f0e2be22ed77 Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Sun, 4 Oct 2026 22:46:31 +0800
+Subject: [PATCH 34/48] fix(macos): stop circling when there is nothing to pick
+ up, and notice a dead main DPS
+
+Two things the player saw in the last run:
+
+* after the echo had already been absorbed the bot walked in circles around the arena
+  before attacking again. The sweep is now gated on the ground actually holding an echo
+  (YOLO find_echos), and the pickup method is Yolo instead of Run in Circle, so it only
+  moves towards a detected drop; an empty arena goes straight to the next round.
+* nothing happened when Hiyuki died. Upstream only notices a *full* wipe and it waits
+  for the revive popup template, which does not match this client at all - so a dead main
+  DPS inside a living team was ignored. With main-DPS-only farming the field can only
+  change without our doing when the game forces a switch, i.e. that character died, so
+  that is now used as the signal: it runs the recovery the player asked for (leave the
+  instance, stand at the beacon until healed, enter again) and re-enters as a revived
+  run. Covered by tests for both behaviours.
+---
+ src/combat/CombatCheck.py             |  21 +++--
+ src/task/BaseCombatTask.py            |  40 ++++++++++
+ src/task/BaseWWTask.py                |   9 +++
+ tests/test_death_and_pickup_gating.py | 108 ++++++++++++++++++++++++++
+ 4 files changed, 172 insertions(+), 6 deletions(-)
+ create mode 100644 tests/test_death_and_pickup_gating.py
+
+diff --git a/src/combat/CombatCheck.py b/src/combat/CombatCheck.py
+index 73ef377..fcb4a02 100644
+--- a/src/combat/CombatCheck.py
++++ b/src/combat/CombatCheck.py
+@@ -65,6 +65,10 @@ class CombatCheck(BaseWWTask):
+     def do_reset_to_false(self):
+         self.cds = {}
+         self._in_combat = False
++        # A new fight has to see the main DPS in the field again before its absence can
++        # be read as a death (see main_dps_left_the_field).
++        self._main_dps_seen = False
++        self._main_dps_absent_since = 0.0
+         self.boss_lv_mask = None
+         self.esc_count = 0
+         self.boss_lv_template = None
+@@ -145,13 +149,18 @@ class CombatCheck(BaseWWTask):
+             # Direct signal from the objective line: the challenge is over, so stop
+             # fighting (and do not let a stale target keep the loop in combat).
+             return self.reset_to_false(reason='challenge cleared')
+-        if self.keep_current_char_only() and self.main_dps_dead():
++        if self.keep_current_char_only() and (
++                self.main_dps_dead() or self.main_dps_left_the_field()):
+             # Farming with the main DPS only: once it is gone there is nothing left to
+-            # fight with, so hand over to the revive/heal recovery instead of playing
+-            # the supports (or standing still). Upstream's CharDeadException path then
+-            # closes the popup, heals at a waypoint and comes back.
+-            from src.task.BaseCombatTask import CharDeadException
+-            raise CharDeadException('main dps is gone, going to heal')
++            # fight with, so run the recovery the player asked for - leave the instance,
++            # stand at the beacon until healed, then enter again and keep farming -
++            # instead of playing the supports or standing still.
++            from src.task.BaseCombatTask import CharDeadException, CharRevivedException
++            self.log_info('main dps is gone: leaving the instance to heal and come back')
++            recover = getattr(self, 'leave_instance_and_reenter', None)
++            if callable(recover) and recover():
++                raise CharRevivedException('main dps died, healed and re-entered')
++            raise CharDeadException('main dps died and could not be recovered')
+         if self._in_combat:
+             if self.scene.in_combat() is not None:
+                 return self.scene.in_combat()
+diff --git a/src/task/BaseCombatTask.py b/src/task/BaseCombatTask.py
+index 5dca14f..fa631a8 100644
+--- a/src/task/BaseCombatTask.py
++++ b/src/task/BaseCombatTask.py
+@@ -389,6 +389,46 @@ class BaseCombatTask(CombatCheck):
+             current = 0
+         return current
+ 
++    def main_dps_left_the_field(self, grace=4.0):
++        """True when the farming character left the field although we never switch.
++
++        With the main-DPS-only mode on, the field can only change without our doing when
++        the game forces a switch - i.e. that character just died. Upstream only notices a
++        *full* wipe (it waits for the 复苏 popup template, which does not even match this
++        client), so a dead main DPS in a living team was simply ignored.
++        """
++        if not self.keep_current_char_only():
++            return False
++        get_current = getattr(self, 'get_current_char', None)
++        if not callable(get_current):
++            return False
++        try:
++            current = get_current(raise_exception=False)
++        except Exception:  # noqa: BLE001
++            return False
++        if current is None:
++            return False
++        if getattr(current, 'is_main_dps', False):
++            self._main_dps_seen = True
++            self._main_dps_absent_since = 0.0
++            return False
++        if not getattr(self, '_main_dps_seen', False):
++            # Never saw the main DPS this fight (the player may be running someone else):
++            # do not act on assumptions.
++            return False
++        if not any(getattr(char, 'is_main_dps', False) for char in (getattr(self, 'chars', None) or [])
++                   if char is not None):
++            return True
++        now = time.time()
++        if not getattr(self, '_main_dps_absent_since', 0.0):
++            self._main_dps_absent_since = now
++            return False
++        if now - self._main_dps_absent_since >= grace:
++            logger.info(f'{current} is in the field while we farm with the main DPS '
++                        f'and never switch: treating it as a death')
++            return True
++        return False
++
+     def combat_once(self, wait_combat_time=200, raise_if_not_found=True, target=False):
+         """执行一次完整的战斗流程。
+ 
+diff --git a/src/task/BaseWWTask.py b/src/task/BaseWWTask.py
+index a6a66f5..ffe2c67 100644
+--- a/src/task/BaseWWTask.py
++++ b/src/task/BaseWWTask.py
+@@ -712,6 +712,15 @@ class BaseWWTask(BaseTask):
+         if self.pick_echo():
+             logger.info('echo collected right away')
+             return True
++        # Only sweep when something is actually lying on the ground. Wandering around an
++        # empty arena wastes the round (measured: the bot circled for 25s after the echo
++        # had already been absorbed).
++        try:
++            if not self.find_echos():
++                logger.info('no echo on the ground, skipping the pickup sweep')
++                return False
++        except Exception as error:  # noqa: BLE001 - detection must not block the loop
++            logger.debug(f'echo detection failed: {error}')
+         directions = ['w', 'a', 's', 'd']
+         duration = 0.8
+         index = 0
+diff --git a/tests/test_death_and_pickup_gating.py b/tests/test_death_and_pickup_gating.py
+new file mode 100644
+index 0000000..439977f
+--- /dev/null
++++ b/tests/test_death_and_pickup_gating.py
+@@ -0,0 +1,108 @@
++import ast
++import re
++import sys
++import time
++import unittest
++from pathlib import Path
++
++BASE_COMBAT = Path(__file__).resolve().parents[1] / 'src' / 'task' / 'BaseCombatTask.py'
++BASE_WW = Path(__file__).resolve().parents[1] / 'src' / 'task' / 'BaseWWTask.py'
++
++
++def load_method(path, class_name, name, extra_imports=()):
++    module = ast.parse(path.read_text(encoding='utf-8'))
++    class_node = next(node for node in module.body
++                      if isinstance(node, ast.ClassDef) and node.name == class_name)
++    method = next(node for node in class_node.body
++                  if isinstance(node, ast.FunctionDef) and node.name == name)
++    body = [
++        ast.Import(names=[ast.alias(name='re', asname=None)]),
++        ast.Import(names=[ast.alias(name='sys', asname=None)]),
++        ast.Import(names=[ast.alias(name='time', asname=None)]),
++        *extra_imports,
++    ]
++    compiled = ast.fix_missing_locations(ast.Module(body=[
++        *body,
++        ast.ClassDef(name='Holder', bases=[], keywords=[], decorator_list=[], body=[method]),
++    ], type_ignores=[]))
++    from ok import logger
++
++    namespace = {'logger': logger}
++    exec(compile(compiled, '<test>', 'exec'), namespace)
++    return namespace['Holder'].__dict__[name]
++
++
++class FakeChar:
++    def __init__(self, is_main_dps):
++        self.is_main_dps = is_main_dps
++        self.name = 'main' if is_main_dps else 'support'
++
++
++class FakeTask:
++    def __init__(self, current, chars):
++        self._current = current
++        self.chars = chars
++
++    def keep_current_char_only(self):
++        return True
++
++    def get_current_char(self, raise_exception=True):
++        return self._current
++
++    def log_info(self, *args, **kwargs):
++        pass
++
++
++class TestMainDpsLeftTheField(unittest.TestCase):
++
++    def setUp(self):
++        self.method = load_method(BASE_COMBAT, 'BaseCombatTask', 'main_dps_left_the_field')
++
++    def test_no_signal_while_the_main_dps_is_in_the_field(self):
++        main = FakeChar(True)
++        task = FakeTask(main, [main, FakeChar(False)])
++        self.assertFalse(self.method(task))
++
++    def test_support_in_the_field_after_the_main_dps_is_treated_as_a_death(self):
++        main = FakeChar(True)
++        support = FakeChar(False)
++        task = FakeTask(main, [main, support])
++        self.method(task)                       # sees the main DPS first
++        task._current = support
++        self.assertFalse(self.method(task))     # within the grace period
++        task._main_dps_absent_since = time.time() - 10
++        self.assertTrue(self.method(task))      # grace elapsed -> death
++
++    def test_no_signal_when_the_main_dps_was_never_seen(self):
++        support = FakeChar(False)
++        task = FakeTask(support, [FakeChar(True), support])
++        self.assertFalse(self.method(task))
++
++    def test_disabled_when_not_farming_with_one_character(self):
++        main, support = FakeChar(True), FakeChar(False)
++        task = FakeTask(support, [main, support])
++        task.keep_current_char_only = lambda: False
++        self.assertFalse(self.method(task))
++
++
++@unittest.skipIf(sys.platform == 'win32', 'macOS only sweep')
++class TestPickupSweepGating(unittest.TestCase):
++
++    def test_no_sweep_when_nothing_is_on_the_ground(self):
++        method = load_method(BASE_WW, 'BaseWWTask', 'ensure_echo_collected')
++
++        class Task:
++            def pick_echo(self):
++                return False
++
++            def find_echos(self):
++                return []
++
++            def send_key(self, *args, **kwargs):
++                raise AssertionError('must not walk when there is nothing to pick up')
++
++        self.assertFalse(method(Task()))
++
++
++if __name__ == '__main__':
++    unittest.main()
+-- 
+2.56.1
+

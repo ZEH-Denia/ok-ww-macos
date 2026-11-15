@@ -1,0 +1,39 @@
+From 340f7457cf147c04a75a3436e634dee0c4c85817 Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Sun, 4 Oct 2026 18:08:15 +0800
+Subject: [PATCH 02/48] fix(macos): parse the recorded PC game path with
+ Windows semantics
+
+calculate_pc_exe_path() used pathlib.Path.parents[3] on a Windows path, which
+raises IndexError wherever the separator is not '\'.
+---
+ config.py | 6 ++++--
+ 1 file changed, 4 insertions(+), 2 deletions(-)
+
+diff --git a/config.py b/config.py
+index 7bb4f61..2d70a03 100644
+--- a/config.py
++++ b/config.py
+@@ -1,7 +1,7 @@
+ import os
+ import re
+ import sys
+-from pathlib import Path
++from pathlib import Path, PureWindowsPath
+ 
+ from ok import Box, ConfigOption, Icon
+ from ok.util.GlobalConfig import create_basic_options
+@@ -115,7 +115,9 @@ def _find_pc_exe_near_registered_path(registered_path):
+ def calculate_pc_exe_path(running_path):
+     if running_path is None:
+         return _find_most_recently_run_pc_exe() or _find_pc_exe_from_registry()
+-    game_exe_folder = Path(running_path).parents[3]
++    # The recorded path always belongs to the Windows client, so parse it with
++    # Windows semantics even when this tool itself runs on macOS/Linux.
++    game_exe_folder = PureWindowsPath(running_path).parents[3]
+     return str(game_exe_folder / "Wuthering Waves.exe")
+ 
+ 
+-- 
+2.56.1
+

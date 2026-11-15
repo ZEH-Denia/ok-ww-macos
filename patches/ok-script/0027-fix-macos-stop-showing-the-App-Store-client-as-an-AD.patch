@@ -1,0 +1,147 @@
+From 58515e5611e5acd66d7f927f272d30e0a1016e7f Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Sun, 4 Oct 2026 23:34:32 +0800
+Subject: [PATCH 27/35] fix(macos): stop showing the App Store client as an ADB
+ device
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+The GUI told the player the capture method was "ADB (Supports Background, Slow, High
+Compatibility, High Latency)" and that the selected device was "Android Disconnected:
+macOS game" - neither is true (the port reads the window in-process through
+CGWindowList). macOS now has its own branch in both lists: the capture card names the
+two backends it really has, and the device row says 鸣潮（macOS）.
+---
+ ok/platform/macos/helper.py             | 30 +++++++++++--------------
+ ok/platform/macos/window.py             | 21 ++++++++++++++++-
+ ok/ui/qt/start/SelectCaptureListView.py | 21 +++++++++++++++++
+ ok/ui/qt/start/StartTab.py              |  4 ++++
+ 4 files changed, 58 insertions(+), 18 deletions(-)
+
+diff --git a/ok/platform/macos/helper.py b/ok/platform/macos/helper.py
+index a9c0bfd..2d3fd18 100644
+--- a/ok/platform/macos/helper.py
++++ b/ok/platform/macos/helper.py
+@@ -249,26 +249,22 @@ class MacOSHelper:
+         return self.run_json("permissions", "--prompt" if prompt else "--no-prompt")
+ 
+     def list_windows(self, on_screen_only: bool = True) -> list[dict[str, Any]]:
+-        """Return macOS windows without opening a ScreenCaptureKit session.
++        """Return macOS windows using in-process Quartz (cheap, no helper process)."""
++        self.terminate_orphan_streams()
++        return _quartz_window_records(on_screen_only)
++
++    def list_windows_via_helper(self) -> list[dict[str, Any]]:
++        """Ask the helper for the window list (it uses ScreenCaptureKit).
+ 
+-        In-process Quartz is tried first because it costs nothing, but on this machine it
+-        reported *every* window of the game as ``onScreen: False`` while the helper (which
+-        asks ScreenCaptureKit) listed them as on screen. With no on-screen window the
+-        foreground check can never pass, and the task then refuses to act at all - the
+-        symptom was a bot that sat still next to a perfectly visible game. So when the
+-        in-process listing has nothing on screen, the helper is asked instead.
++        Needed because in-process Quartz reported *every* window of the game as
++        ``onScreen: False`` on this machine while the helper listed them as on screen -
++        and with no on-screen window the foreground check can never pass, which is the
++        "bot sits still next to a visible game" symptom.
+         """
+-        self.terminate_orphan_streams()
+-        records = _quartz_window_records(on_screen_only)
+-        if any(record.get("onScreen") for record in records):
+-            return records
+         try:
+             result = self.run("list", check=False)
+             parsed = json.loads(result.stdout or "[]")
+-        except Exception as error:  # noqa: BLE001 - keep the in-process result
++            return parsed if isinstance(parsed, list) else []
++        except Exception as error:  # noqa: BLE001
+             logger.debug(f'helper window list unavailable: {error}')
+-            return records
+-        if parsed and any(record.get("onScreen") for record in parsed):
+-            logger.debug(f'in-process window list had nothing on screen, helper listed {len(parsed)}')
+-            return parsed
+-        return records
++            return []
+diff --git a/ok/platform/macos/window.py b/ok/platform/macos/window.py
+index dfe387c..7251488 100644
+--- a/ok/platform/macos/window.py
++++ b/ok/platform/macos/window.py
+@@ -243,7 +243,26 @@ class MacWindow:
+             MacWindowInfo.from_dict(item)
+             for item in self.helper.list_windows(on_screen_only=False)
+         ]
+-        return self._select_window(windows)
++        found = self._select_window(windows)
++        if found is not None and found.on_screen:
++            return found
++        # The in-process list can report this client's windows as off screen even when
++        # they are plainly visible (measured: all of them), and then is_foreground() can
++        # never be true. Ask the helper, which uses ScreenCaptureKit, but not on every
++        # poll - it costs a process spawn.
++        now = time.monotonic()
++        if now - getattr(self, '_helper_list_at', 0.0) < 2.0:
++            return found
++        self._helper_list_at = now
++        helper_windows = [
++            MacWindowInfo.from_dict(item)
++            for item in self.helper.list_windows_via_helper()
++        ]
++        helper_found = self._select_window(helper_windows)
++        if helper_found is not None and helper_found.on_screen:
++            logger.debug(f'using the helper window list, window {helper_found.window_id} is on screen')
++            return helper_found
++        return found
+ 
+     def do_update_window_size(self):
+         if not self._refresh_lock.acquire(blocking=False):
+diff --git a/ok/ui/qt/start/SelectCaptureListView.py b/ok/ui/qt/start/SelectCaptureListView.py
+index c789679..db88624 100644
+--- a/ok/ui/qt/start/SelectCaptureListView.py
++++ b/ok/ui/qt/start/SelectCaptureListView.py
+@@ -39,6 +39,27 @@ class SelectCaptureListView(ListWidget):
+                         if current_capture == method_name:
+                             selected = i
+                             break
++            elif device.get('device') == "macos":
++                # macOS was falling through to the ADB branch and the card said
++                # "ADB (Supports Background...)", which is both wrong and worrying: the
++                # port reads the window in-process. Chinese source strings are used on
++                # purpose - they have no translation entry, so tr() returns them as is.
++                methods = ((og.device_manager.macos_capture_config or {})
++                           .get('capture_method', []) or ['CGWindowList'])
++                labels = {
++                    'CGWindowList': self.tr("CGWindowList（前台抓帧，最快）"),
++                    'ScreenCaptureKit': self.tr("ScreenCaptureKit（后台流，实验性）"),
++                }
++                while self.count() > len(methods):
++                    self.takeItem(self.count() - 1)
++                for i, method in enumerate(methods):
++                    method_name = method.__name__ if isinstance(method, type) else str(method)
++                    text = labels.get(method_name, method_name)
++                    if i < self.count():
++                        self.item(i).setText(text)
++                    else:
++                        self.addItem(QListWidgetItem(text))
++                selected = 0
+             elif device.get('device') == "browser":
+                 title = self.tr("Browser Capture")
+                 self.reduce_row_to_1()
+diff --git a/ok/ui/qt/start/StartTab.py b/ok/ui/qt/start/StartTab.py
+index 81f5746..518f047 100644
+--- a/ok/ui/qt/start/StartTab.py
++++ b/ok/ui/qt/start/StartTab.py
+@@ -320,6 +320,10 @@ class StartTab(Tab):
+                 method = self.tr("Emulator")
+             elif device['device'] == "browser":
+                 method = self.tr("Browser")
++            elif device['device'] == "macos":
++                # Shown as "Android Disconnected: macOS game" before, which had nothing to
++                # do with the App Store client actually being driven.
++                method = self.tr("鸣潮（macOS）")
+             else:
+                 method = self.tr("Android")
+             connected = self.tr("Connected") if device['connected'] else self.tr("Disconnected")
+-- 
+2.56.1
+

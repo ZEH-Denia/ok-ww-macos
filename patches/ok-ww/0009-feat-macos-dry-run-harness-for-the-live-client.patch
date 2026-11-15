@@ -1,0 +1,142 @@
+From f4dcfb3366b2f1e270b3000ffaead51c2dcb08a8 Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Sun, 4 Oct 2026 18:55:15 +0800
+Subject: [PATCH 09/48] feat(macos): dry-run harness for the live client
+
+Runs a real task headless for a bounded time and summarises what it recognised
+(world state, combat, navigation decisions, skipped input, exceptions), so the task
+layer can be validated against the live client before an unattended run.
+---
+ scripts/macos_dry_run.py | 120 +++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 120 insertions(+)
+ create mode 100644 scripts/macos_dry_run.py
+
+diff --git a/scripts/macos_dry_run.py b/scripts/macos_dry_run.py
+new file mode 100644
+index 0000000..ee867a8
+--- /dev/null
++++ b/scripts/macos_dry_run.py
+@@ -0,0 +1,120 @@
++#!/usr/bin/env python3
++"""Dry-run an ok-ww task against the live game and report what it recognised.
++
++Runs the real headless stack (device manager, capture backend, feature matching,
++task state machine) for a bounded number of seconds and then prints a summary of
++what the task saw and did. It is the fastest way to verify that the task layer
++understands the live client before letting a farming loop run unattended, and it
++works even when the Accessibility permission (synthetic input) is still missing:
++input is then skipped and only the recognition half is exercised.
++
++    ../.venv/bin/python scripts/macos_dry_run.py --task FarmEchoTask --seconds 45
++    ../.venv/bin/python scripts/macos_dry_run.py --task AutoCombatTask --seconds 30
++"""
++
++from __future__ import annotations
++
++import argparse
++import os
++import sys
++import threading
++import time
++from pathlib import Path
++
++APP_DIR = Path(__file__).resolve().parents[1]
++REPO_ROOT = APP_DIR.parent
++for candidate in (REPO_ROOT / 'ok-script', APP_DIR):
++    if str(candidate) not in sys.path:
++        sys.path.insert(0, str(candidate))
++os.chdir(APP_DIR)
++
++import config as okww_config  # noqa: E402
++
++MARKERS = (
++    ('在世界里', ('in_world', 'in_team_and_world', 'enter world', 'in the world')),
++    ('进入战斗', ('in_combat', 'combat_start', 'enter combat')),
++    ('战斗结束', ('combat end', 'out of combat', 'combat_end')),
++    ('被跳过输入', ('input skipped', 'not foreground')),
++    ('识别失败', ('cannot find', "can't find", 'CannotFindException')),
++    ('任务异常', ('Traceback', 'Exception:', 'error')),
++    ('传送', ('teleport',)),
++    ('吸收声骸', ('echo collected', 'absorb', '吸收')),
++)
++
++
++def parse_args():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument('--task', default='FarmEchoTask', help='task name to dry-run')
++    parser.add_argument('--seconds', type=float, default=45.0, help='how long to run')
++    parser.add_argument('--log', type=Path, default=APP_DIR / 'logs' / 'ok-script.log')
++    return parser.parse_args()
++
++
++def summarise(log_path: Path, started_at: float, task_name: str) -> None:
++    if not log_path.is_file():
++        print('没有找到日志文件，任务可能根本没启动')
++        return
++    lines = log_path.read_text(encoding='utf-8', errors='ignore').splitlines()
++    recent = [line for line in lines if line[:19] >= time.strftime('%Y-%m-%d %H:%M:%S',
++                                                                 time.localtime(started_at))]
++    print('\n' + '=' * 62)
++    print(f'干跑小结（{task_name}，{len(recent)} 行日志）')
++    print('=' * 62)
++    for label, needles in MARKERS:
++        hits = [line for line in recent if any(needle.lower() in line.lower() for needle in needles)]
++        print(f'  {label:12s}: {len(hits):4d} 次')
++        for hit in hits[:2]:
++            print(f'      {hit.strip()[:150]}')
++    print('\n最近 8 行：')
++    for line in recent[-8:]:
++        print(f'  {line.strip()[:150]}')
++
++
++def main() -> int:
++    args = parse_args()
++    task_name = args.task
++    print(f'干跑任务 {task_name}，最多 {args.seconds:.0f} 秒（只做识别，不做无人值守）')
++
++    from ok import og, run_task
++
++    started_at = time.time()
++    result = {'error': None}
++
++    def run():
++        try:
++            # run_task builds its own headless OK instance; creating one here as
++            # well would leave two apps fighting over the executor state.
++            run_task(dict(okww_config.config), task=task_name)
++        except SystemExit:
++            pass
++        except BaseException as error:  # noqa: BLE001 - reported below
++            result['error'] = f'{type(error).__name__}: {error}'
++
++    thread = threading.Thread(target=run, name='dry-run', daemon=True)
++    thread.start()
++
++    deadline = time.time() + args.seconds
++    while time.time() < deadline and thread.is_alive():
++        time.sleep(0.5)
++
++    if thread.is_alive():
++        print('到时，正在停止任务…')
++        try:
++            executor = getattr(og, 'executor', None)
++            if executor is not None:
++                executor.stop()
++        except Exception as error:  # noqa: BLE001
++            print(f'停止任务失败: {error}')
++        thread.join(timeout=10)
++
++    if result['error']:
++        print(f"\n任务提前结束: {result['error']}")
++    summarise(args.log, started_at, task_name)
++    return 0
++
++
++if __name__ == '__main__':
++    try:
++        raise SystemExit(main())
++    except KeyboardInterrupt:
++        raise SystemExit(130)
+-- 
+2.56.1
+

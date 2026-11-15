@@ -1,0 +1,53 @@
+From fb755d30b5211d80859116f6691b1549b35a23ee Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Sun, 4 Oct 2026 20:07:17 +0800
+Subject: [PATCH 18/35] fix(macos): stop the focus retry loop from flooding the
+ log
+
+A task that needs the game in front retries every couple of seconds; when the user
+is working in another app that produced a log line every two seconds (measured: 4000
+lines in one session) and buried everything else. The retry still happens, but only
+the first attempt and every tenth one are logged, and the counter resets as soon as
+the window is in front again.
+---
+ ok/platform/macos/window.py | 10 +++++++++-
+ 1 file changed, 9 insertions(+), 1 deletion(-)
+
+diff --git a/ok/platform/macos/window.py b/ok/platform/macos/window.py
+index b383474..0e8bf9f 100644
+--- a/ok/platform/macos/window.py
++++ b/ok/platform/macos/window.py
+@@ -86,6 +86,7 @@ class MacWindow:
+         # moment the game loses focus. Re-activate it (throttled) while running.
+         self.auto_focus = bool(auto_focus)
+         self._last_focus_attempt = 0.0
++        self._focus_attempts = 0
+         self.bundle_ids = self._as_list(bundle_id)
+         self.titles = self._as_list(title)
+         self.owner_names = self._as_list(owner_name)
+@@ -349,6 +350,7 @@ class MacWindow:
+         focus every frame.
+         """
+         if self.is_foreground():
++            self._focus_attempts = 0
+             return True
+         if not self.auto_focus or not self.exists:
+             return False
+@@ -356,7 +358,13 @@ class MacWindow:
+         if now - self._last_focus_attempt < max(0.1, float(min_interval)):
+             return False
+         self._last_focus_attempt = now
+-        logger.info("macOS game window lost focus, activating it again")
++        self._focus_attempts += 1
++        # A task that needs the game in front will retry every few seconds; logging
++        # each retry buries the log when the user is working in another app, so only
++        # the first one and every tenth after that are reported.
++        if self._focus_attempts == 1 or self._focus_attempts % 10 == 0:
++            logger.info(f"macOS game window is not in front, activating it again "
++                        f"(attempt {self._focus_attempts})")
+         return self.bring_to_front()
+ 
+     def try_resize_to(self, _resize_to):
+-- 
+2.56.1
+

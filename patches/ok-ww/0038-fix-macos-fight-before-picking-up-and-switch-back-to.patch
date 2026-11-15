@@ -1,0 +1,132 @@
+From d7a9dd24c8b559c3998068ed7ac11de447625f70 Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Sun, 4 Oct 2026 23:20:50 +0800
+Subject: [PATCH 38/48] fix(macos): fight before picking up, and switch back to
+ the farming character
+
+Two things the player saw in the second round:
+
+* the bot turned around and ignored the boss. The pickup phase had started while the
+  fight was still on (combat ended early), so it span around collecting in front of a
+  live boss and was killed. The pickup steps are now skipped whenever a boss bar is on
+  screen and the challenge is not cleared.
+* after the revival the game fields whoever it likes, so the farming character was no
+  longer fighting. The main DPS is now switched back in explicitly - the same number key
+  the rotation uses, verified through the party read - both after the re-entry and before
+  every round of combat.
+---
+ src/combat/CombatCheck.py  | 13 +++++++++++++
+ src/task/BaseCombatTask.py | 31 +++++++++++++++++++++++++++++++
+ src/task/BaseWWTask.py     |  5 +++++
+ src/task/FarmEchoTask.py   |  9 ++++++++-
+ 4 files changed, 57 insertions(+), 1 deletion(-)
+
+diff --git a/src/combat/CombatCheck.py b/src/combat/CombatCheck.py
+index fcb4a02..e2e2eec 100644
+--- a/src/combat/CombatCheck.py
++++ b/src/combat/CombatCheck.py
+@@ -319,6 +319,19 @@ class CombatCheck(BaseWWTask):
+             return True
+         return now - seen_at < 30.0
+ 
++    def boss_still_alive(self):
++        """True while the fight is really still on (a boss bar is on screen).
++
++        Measured: combat ended early once, the pickup phase then started with the boss
++        alive and the bot span around picking instead of fighting - and died doing it.
++        """
++        try:
++            if self.challenge_cleared():
++                return False
++            return bool(self.boss_bar_visible())
++        except Exception:  # noqa: BLE001 - never let this gate break the loop
++            return False
++
+     def boss_bar_visible(self):
+         """True when a boss health bar (with its level label) is on screen.
+ 
+diff --git a/src/task/BaseCombatTask.py b/src/task/BaseCombatTask.py
+index fa631a8..279157e 100644
+--- a/src/task/BaseCombatTask.py
++++ b/src/task/BaseCombatTask.py
+@@ -389,6 +389,37 @@ class BaseCombatTask(CombatCheck):
+             current = 0
+         return current
+ 
++    def switch_to_main_dps(self, timeout=8.0):
++        """Put the farming character back on the field (after a revival, for example).
++
++        The game brings back whoever it likes after a wipe, and the player asked for the
++        main DPS to do all the farming - so it is switched in explicitly. The switch is
++        the same number key the rotation uses and it is verified through the party read,
++        because the game ignores the key while an animation is playing.
++        """
++        if not self.keep_current_char_only():
++            return False
++        main = next((char for char in (getattr(self, 'chars', None) or [])
++                     if char is not None and getattr(char, 'is_main_dps', False)), None)
++        if main is None:
++            self.load_chars()
++            main = next((char for char in (getattr(self, 'chars', None) or [])
++                         if char is not None and getattr(char, 'is_main_dps', False)), None)
++        if main is None:
++            logger.info('no main dps in the team, nothing to switch to')
++            return False
++        deadline = time.time() + timeout
++        while time.time() < deadline:
++            _, index, _ = self.in_team()
++            if index == main.index:
++                self.log_info(f'{main} is on the field')
++                return True
++            self.log_info(f'switching back to {main}')
++            self.send_key(main.index + 1, after_sleep=1.2)
++            self.next_frame()
++        logger.error(f'could not switch back to {main}')
++        return False
++
+     def main_dps_left_the_field(self, grace=4.0):
+         """True when the farming character left the field although we never switch.
+ 
+diff --git a/src/task/BaseWWTask.py b/src/task/BaseWWTask.py
+index 976f580..9045aca 100644
+--- a/src/task/BaseWWTask.py
++++ b/src/task/BaseWWTask.py
+@@ -843,6 +843,11 @@ class BaseWWTask(BaseTask):
+         try:
+             teleport()
+             logger.info('re-entered the challenge after a death')
++            # The game revives whoever it likes; the farming character must be the one
++            # in the field, so switch it back in before the loop continues.
++            switch = getattr(self, 'switch_to_main_dps', None)
++            if callable(switch):
++                switch()
+             return True
+         except Exception as error:  # noqa: BLE001 - fall back to upstream's heal
+             logger.error(f're-entering the challenge failed: {error}')
+diff --git a/src/task/FarmEchoTask.py b/src/task/FarmEchoTask.py
+index 00f9025..62b04f0 100644
+--- a/src/task/FarmEchoTask.py
++++ b/src/task/FarmEchoTask.py
+@@ -176,11 +176,18 @@ class FarmEchoTask(WWOneTimeTask, BaseCombatTask):
+                 self.log_info(f'combat_wait_time: {self.combat_wait_time}')
+                 self.check_boss_name()
+ 
++                # Whatever put us here (a revival, a manual switch), the farming
++                # character has to be the one fighting.
++                self.switch_to_main_dps()
+                 self.combat_once(wait_combat_time=5, raise_if_not_found=False)
+                 if self.is_revived:
+                     continue
+ 
+-                if self.pick_echo():
++                if self.boss_still_alive():
++                    # The fight is not over: fighting comes first. Picking up here made
++                    # the bot turn around in front of a live boss and get killed.
++                    self.log_info('the boss is still alive, skipping the pickup step')
++                elif self.pick_echo():
+                     logger.info(f'farm echo on the face')
+                     dropped = True
+                 elif self.config.get('Echo Pickup Method', "Yolo") == "Yolo":
+-- 
+2.56.1
+

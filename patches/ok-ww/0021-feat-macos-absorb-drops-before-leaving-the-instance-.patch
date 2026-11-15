@@ -1,0 +1,250 @@
+From cb0432faa004880e9ec7d7254fd667ad0ee01042 Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Sun, 4 Oct 2026 21:09:26 +0800
+Subject: [PATCH 21/48] feat(macos): absorb drops before leaving the instance,
+ and farm the 80 tier
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Three fixes from user-reported symptoms:
+
+* the bot left the instance without absorbing the echo. Absorbing now runs as its own
+  phase *before* claiming/leaving, using upstream's run-in-circle pattern (walk
+  w/a/s/d with growing steps, stop on the prompt and press F). The prompt is read by
+  OCR because the F badge template does not match this client, and 领取奖励 counts
+  too since a boss challenge hands the echo over through that claim.
+* the fight phase now runs FarmEchoTask itself (upstream's "stay at the boss" flow:
+  fight, pick up, claim, revive), restarts it if it stops early and reports whether
+  the character is actually acting - trigger tasks alone left the character standing
+  still while the DPS characters died.
+* the boss entry explicitly selects 推荐等级80 before 开启挑战, because echo farming
+  only needs the lowest tier that drops one and the detail page keeps the last
+  choice.
+---
+ scripts/macos_farm_4c.py | 102 +++++++++++++++++++++++++++------------
+ scripts/macos_ui.py      |  52 ++++++++++++++++++++
+ 2 files changed, 123 insertions(+), 31 deletions(-)
+
+diff --git a/scripts/macos_farm_4c.py b/scripts/macos_farm_4c.py
+index a9076d8..a45a7f9 100644
+--- a/scripts/macos_farm_4c.py
++++ b/scripts/macos_farm_4c.py
+@@ -44,6 +44,8 @@ def parse_args():
+     parser.add_argument('--rounds', type=int, default=5, help='how many bosses to farm')
+     parser.add_argument('--fight-seconds', type=float, default=180.0, help='max fight time per boss')
+     parser.add_argument('--log', type=Path, default=APP_DIR / 'logs' / 'ok-script.log')
++    parser.add_argument('--absorb-seconds', type=float, default=60.0,
++                        help='how long to sweep the arena for drops before leaving')
+     parser.add_argument('--dry-run', action='store_true', help='only enter the first arena, do not fight')
+     return parser.parse_args()
+ 
+@@ -79,6 +81,17 @@ def leave_arena() -> bool:
+         driver.close()
+ 
+ 
++def absorb_drops(seconds: float) -> int:
++    """Walk the drop area and press F: done before leaving, never after."""
++    from macos_ui import Driver
++
++    driver = Driver.open()
++    try:
++        return driver.absorb_echoes(seconds=seconds)
++    finally:
++        driver.close()
++
++
+ def settle_round() -> None:
+     """Claim a cleared reward and clear a wipe screen, then report what happened."""
+     from macos_ui import Driver
+@@ -94,41 +107,64 @@ def settle_round() -> None:
+ 
+ 
+ def fight(seconds: float, started_at: float, log_path: Path) -> None:
+-    """Let ok-ww's trigger tasks fight and pick up for a bounded time.
++    """Run the real farm task in the arena, restarting it if it stops early.
+ 
+-    Note: run_task(task='AutoCombatTask') would *disable* the other trigger tasks,
+-    including auto pick, so the app is started with the whole trigger set instead
+-    (the same way the GUI's Start button does when no one-time task is selected).
++    The trigger tasks alone are not enough: standing in an arena without a task means
++    the character just gets hit (measured: two DPS characters died while the bot stood
++    still). FarmEchoTask is upstream's flow for "stay at the boss" - it fights, picks
++    up, claims the reward and revives after a wipe - so it is the one that runs here,
++    with auto pick left enabled for the drop.
+     """
+-    from ok import OK, og
++    from ok import og, run_task
+ 
+-    def run():
+-        try:
+-            headless = dict(okww_config.config)
+-            headless.pop('gui', None)
+-            headless['use_gui'] = False
+-            app = OK(headless)  # noqa: F841 - keeps the app alive for the run
+-            app.headless_app.start_controller.do_start(None)
+-        except BaseException as error:  # noqa: BLE001
+-            print(f'   战斗任务结束: {type(error).__name__}: {error}')
++    attempts = 0
++    deadline = time.time() + seconds
++    while time.time() < deadline and attempts < 3:
++        attempts += 1
++        stopped = threading.Event()
++
++        def run():
++            try:
++                run_task(dict(okww_config.config), task='FarmEchoTask')
++            except BaseException as error:  # noqa: BLE001
++                print(f'   任务结束: {type(error).__name__}: {error}')
++            finally:
++                stopped.set()
++
++        thread = threading.Thread(target=run, name=f'4c-fight-{attempts}', daemon=True)
++        thread.start()
++
++        started_round = time.time()
++        acted = False
++        last_report = 0.0
++        while time.time() < deadline:
++            time.sleep(2)
++            if time.time() - last_report >= 20:
++                last_report = time.time()
++                echoes = count_echoes(log_path, started_at)
++                lines = recent_lines(log_path, started_round)
++                acted = acted or any('combat' in line.lower() or 'info_set Chars' in line
++                                     or 'pick' in line.lower() for line in lines)
++                print(f'   战斗中… {time.time() - started_round:4.0f}s  声骸 {len(echoes)} 个'
++                      f'  {"已在行动" if acted else "⚠️ 还没看到动作"}')
++            if stopped.is_set():
++                print(f'   任务提前停止（第 {attempts} 次尝试），准备重开')
++                time.sleep(3)
++                break
++        if not stopped.is_set():
++            break
+ 
+-    thread = threading.Thread(target=run, name='4c-fight', daemon=True)
+-    thread.start()
++    executor = getattr(og, 'executor', None)
++    if executor is not None:
++        executor.stop()
+ 
+-    deadline = time.time() + seconds
+-    last = 0.0
+-    while time.time() < deadline and thread.is_alive():
+-        time.sleep(2)
+-        if time.time() - last >= 30:
+-            last = time.time()
+-            echoes = count_echoes(log_path, started_at)
+-            print(f'   战斗中… 已运行 {time.time() - started_at:5.0f}s，声骸 {len(echoes)} 个')
+ 
+-    if thread.is_alive():
+-        executor = getattr(og, 'executor', None)
+-        if executor is not None:
+-            executor.stop()
+-        thread.join(timeout=10)
++def recent_lines(log_path: Path, since: float) -> list[str]:
++    if not log_path.is_file():
++        return []
++    stamp = time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(since))
++    return [line for line in log_path.read_text(encoding='utf-8', errors='ignore').splitlines()
++            if line[:19] >= stamp]
+ 
+ 
+ def main() -> int:
+@@ -154,10 +190,14 @@ def main() -> int:
+         echoes = count_echoes(args.log, round_started)
+         print(f'  本轮声骸 {len(echoes)} 个，用时 {time.time() - round_started:.0f}s')
+ 
+-        print('  ③ 结算/领取（被打死也照常处理，不中断循环）…')
++        print('  ③ 吸声骸（退出副本之前必须做，否则 C4 掉落就白打了）…')
++        absorbed = absorb_drops(args.absorb_seconds)
++        print(f'    本轮按下 F 吸取 {absorbed} 次')
++
++        print('  ④ 结算/领取（被打死也照常处理，不中断循环）…')
+         settle_round()
+ 
+-        print('  ④ 离场，准备下一个…')
++        print('  ⑤ 离场，准备下一个…')
+         if not leave_arena():
+             print('  没确认退出（可能是自动结算倒计时），等 12 秒再继续')
+             time.sleep(12)
+diff --git a/scripts/macos_ui.py b/scripts/macos_ui.py
+index 41fd5f7..46bac1b 100644
+--- a/scripts/macos_ui.py
++++ b/scripts/macos_ui.py
+@@ -32,6 +32,9 @@ BOSS_CHALLENGE_STEPS = (
+     ('打开图鉴', 'f2', None, 2.5),
+     ('进入讨伐强敌页', None, '讨伐强敌', 2.5),
+     ('选择首领', None, '直接挑战', 3.5),
++    # Echo farming only needs the lowest tier that drops an echo (level 80), and the
++    # detail page keeps the last choice, so it is selected explicitly every round.
++    ('选择 80 级', None, '推荐等级80', 1.5),
+     ('开始挑战', None, '开启挑战', 15.0),
+ )
+ TACET_FIELD_HINT = '清理无音区'
+@@ -138,6 +141,14 @@ class Driver:
+         time.sleep(wait)
+         return True
+ 
++    def try_step(self, text, wait=1.5) -> bool:
++        """Optional step: click if the text is there, otherwise carry on."""
++        if self.click(text, wait=wait):
++            print(f'    已选择「{text}」')
++            return True
++        print(f'    （没有「{text}」，跳过）')
++        return False
++
+     def run_steps(self, steps, success_check, label: str, leave_first=True) -> bool:
+         if success_check():
+             print(f'  {label}：已经在目标场景里，跳过')
+@@ -255,6 +266,47 @@ class Driver:
+             time.sleep(1.5)
+         return False
+ 
++    def walk(self, direction: str, seconds: float) -> None:
++        self.helper.run('key', 'down', direction, 25, timeout=5)
++        time.sleep(max(0.1, seconds))
++        self.helper.run('key', 'up', direction, 25, timeout=5)
++
++    def absorb_echoes(self, seconds: float = 60.0) -> int:
++        """Walk a small square pattern and press F on every drop prompt.
++
++        This is upstream's ``run_in_circle_to_find_echo``: walk w/a/s/d with growing
++        steps, stop as soon as the prompt appears and press F. The prompt is read by
++        OCR (the F badge template does not match the App Store client), and 领取奖励
++        counts too because a boss challenge hands the echo over through that claim.
++        """
++        prompts = ('吸收', 'Absorb', '领取奖励', '拾取')
++        directions = ['w', 'a', 's', 'd']
++        duration = 0.8
++        index = 0
++        pressed = 0
++        empty_sweeps = 0
++        deadline = time.time() + seconds
++        while time.time() < deadline:
++            hit = next((prompt for prompt in prompts if self.find(prompt, min_score=0.55)), None)
++            if hit:
++                print(f'    发现「{hit}」提示，按 F 吸取')
++                self.press('f', wait=1.2)
++                self.press('f', wait=1.2)
++                pressed += 1
++                empty_sweeps = 0
++                if pressed >= 6:
++                    break
++                continue
++            empty_sweeps += 1
++            if pressed and empty_sweeps >= 6:
++                break
++            direction = directions[index % 4]
++            index += 1
++            self.walk(direction, duration)
++            if index > 2 and index % 2 == 0:
++                duration += 0.8
++        return pressed
++
+     def claim_reward_if_any(self) -> bool:
+         """Claim a cleared boss/domain reward (the C4 echo is in it)."""
+         texts = [text for text, score, _ in self.texts() if score >= 0.5]
+-- 
+2.56.1
+

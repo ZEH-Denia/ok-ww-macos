@@ -1,0 +1,188 @@
+From 2055f3f12fb799b0dc447239bd7cca28e9a70b42 Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Mon, 5 Oct 2026 13:39:42 +0800
+Subject: [PATCH 29/35] feat(macos): fall back to ScreenCaptureKit when Quartz
+ cannot image a window
+
+A window can report on screen and active through the window list while
+CGWindowListCreateImage hands back nothing - which stalls a farm run, because every
+frame comes back empty (measured: the game window in exactly that state, and the task
+then sat idle logging 'returned no image'). The helper already knew how to take a
+single frame through SCScreenshotManager (no stream, so none of the old -3805
+trouble), so that is now the fallback.
+
+Verified against a live window: both paths return the same 2234x3456 image with a mean
+pixel difference of 0.1, so the colour order matches. Once the fallback works for a
+window it is preferred for 30s, because every attempt costs a helper process. Covered by
+tests that stub Quartz to fail.
+---
+ ok/platform/macos/cgwindow.py | 53 +++++++++++++++++++++++++++-
+ tests/test_macos_backend.py   | 66 +++++++++++++++++++++++++++++++++++
+ 2 files changed, 118 insertions(+), 1 deletion(-)
+
+diff --git a/ok/platform/macos/cgwindow.py b/ok/platform/macos/cgwindow.py
+index dd79590..f4c3063 100644
+--- a/ok/platform/macos/cgwindow.py
++++ b/ok/platform/macos/cgwindow.py
+@@ -22,6 +22,8 @@ The bitmap context path holds steady at ~344 MB over 800 frames.
+ from __future__ import annotations
+ 
+ import ctypes
++import time
++from pathlib import Path
+ 
+ import numpy as np
+ 
+@@ -50,10 +52,54 @@ def _bitmap_color_space():
+     return _color_space
+ 
+ 
++def _sck_fallback(window_id: int, helper=None):
++    """One-shot ScreenCaptureKit capture, for windows Quartz cannot image.
++
++    Measured: a game window can report on screen and active through the window list
++    while ``CGWindowListCreateImage`` hands back nothing at all (which stalls a farm
++    run: every frame is empty). The helper already drives ``SCScreenshotManager`` for a
++    single frame - no stream to lose, no -3805 - so it makes a good fallback.
++    """
++    import tempfile
++
++    import cv2
++
++    from .helper import MacOSHelper
++
++    helper = helper or MacOSHelper()
++    path = Path(tempfile.mkdtemp()) / 'sck.png'
++    try:
++        result = helper.run('snapshot', int(window_id), str(path), check=False, timeout=20)
++    except Exception as error:  # noqa: BLE001 - fallback must never raise
++        logger.debug(f'SCK snapshot failed: {error}')
++        return None
++    if not path.is_file():
++        logger.debug(f'SCK snapshot produced no file: {(result.stderr or "").strip()[:200]}')
++        return None
++    image = cv2.imread(str(path), cv2.IMREAD_COLOR)
++    if image is None:
++        return None
++    logger.info(f'captured window {window_id} through ScreenCaptureKit ({image.shape[1]}x{image.shape[0]})')
++    return image
++
++
++# Once Quartz has failed for a window it tends to keep failing for a while, and every
++# fallback costs a helper process, so the working path is remembered briefly.
++_sck_preference_until = 0.0
++SCK_PREFERENCE_SECONDS = 30.0
++
++
+ def capture_window_image(window_id: int | None = None, *, helper=None):
+     """Capture one window (or the whole screen) as a BGR numpy array."""
+     import Quartz
+ 
++    global _sck_preference_until
++    if window_id and time.monotonic() < _sck_preference_until:
++        image = _sck_fallback(window_id, helper)
++        if image is not None:
++            return image
++        _sck_preference_until = 0.0  # ScreenCaptureKit failed too: try Quartz again
++
+     rect = Quartz.CGRectNull
+     if window_id:
+         option = Quartz.kCGWindowListOptionIncludingWindow
+@@ -67,7 +113,12 @@ def capture_window_image(window_id: int | None = None, *, helper=None):
+             Quartz.kCGWindowImageDefault,
+         )
+     if image is None:
+-        return None
++        if not window_id:
++            return None
++        image = _sck_fallback(window_id, helper)
++        if image is not None:
++            _sck_preference_until = time.monotonic() + SCK_PREFERENCE_SECONDS
++        return image
+     return image_to_bgr(image)
+ 
+ 
+diff --git a/tests/test_macos_backend.py b/tests/test_macos_backend.py
+index b3b8d45..61d8f00 100644
+--- a/tests/test_macos_backend.py
++++ b/tests/test_macos_backend.py
+@@ -7,6 +7,7 @@ import sys
+ import tempfile
+ import threading
+ import time
++import unittest
+ from pathlib import Path
+ 
+ import cv2
+@@ -1377,3 +1378,68 @@ def test_chrome_height_is_remembered_and_reused_on_a_flat_screen(tmp_path, monke
+ def _isolate_canvas_cache(tmp_path, monkeypatch):
+     """Every test starts with an empty learned-title-bar cache."""
+     monkeypatch.setenv('OKWW_MACOS_CANVAS_CACHE', str(tmp_path / 'macos_canvas.json'))
++
++
++class TestScreenCaptureKitFallback(unittest.TestCase):
++    """Quartz returns nothing for some windows; ScreenCaptureKit reads them."""
++
++    def setUp(self):
++        import ok.platform.macos.cgwindow as module
++
++        self.module = module
++        self.original_preference = module._sck_preference_until
++        module._sck_preference_until = 0.0
++
++    def tearDown(self):
++        self.module._sck_preference_until = self.original_preference
++
++    def test_quartz_failure_falls_back_to_screen_capture_kit(self):
++        import Quartz
++
++        calls = []
++
++        def fake_fallback(window_id, helper=None):
++            calls.append(window_id)
++            return np.full((5, 5, 3), 7, dtype=np.uint8)
++
++        original_quartz = Quartz.CGWindowListCreateImage
++        original_fallback = self.module._sck_fallback
++        Quartz.CGWindowListCreateImage = lambda *args, **kwargs: None
++        self.module._sck_fallback = fake_fallback
++        try:
++            image = self.module.capture_window_image(4321)
++        finally:
++            Quartz.CGWindowListCreateImage = original_quartz
++            self.module._sck_fallback = original_fallback
++        self.assertIsNotNone(image)
++        self.assertEqual(calls, [4321])
++        self.assertEqual(image.shape, (5, 5, 3))
++
++    def test_once_screen_capture_kit_works_it_is_preferred(self):
++        import Quartz
++
++        fallback_calls = []
++
++        def fake_fallback(window_id, helper=None):
++            fallback_calls.append(window_id)
++            return np.full((4, 4, 3), 3, dtype=np.uint8)
++
++        quartz_calls = []
++
++        def fake_quartz(*args, **kwargs):
++            quartz_calls.append(1)
++            return None
++
++        original_quartz = Quartz.CGWindowListCreateImage
++        original_fallback = self.module._sck_fallback
++        Quartz.CGWindowListCreateImage = fake_quartz
++        self.module._sck_fallback = fake_fallback
++        try:
++            self.module.capture_window_image(99)
++            self.module.capture_window_image(99)
++        finally:
++            Quartz.CGWindowListCreateImage = original_quartz
++            self.module._sck_fallback = original_fallback
++        self.assertEqual(len(fallback_calls), 2, 'the working path must be reused')
++        self.assertEqual(len(quartz_calls), 1, 'Quartz must not be retried while the '
++                                               'preference is active')
+-- 
+2.56.1
+

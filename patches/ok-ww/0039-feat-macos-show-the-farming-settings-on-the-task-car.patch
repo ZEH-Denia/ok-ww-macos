@@ -1,0 +1,234 @@
+From 8debcb4dff73be41a5eea9bba5761fc075740793 Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Sun, 4 Oct 2026 23:37:17 +0800
+Subject: [PATCH 39/48] feat(macos): show the farming settings on the task
+ card, and add a launcher menu
+
+Two usability items the player asked for:
+
+* the 4C echo card now carries the settings that decide how a run behaves - which entry,
+  which boss, level, pickup mode, whether the main DPS is kept, and how many rounds -
+  read live from the config, so the card says what the run will actually do.
+* the one-click launcher asks what to do: open the GUI, farm three rounds, farm for an
+  hour, or just self-check. A farming choice verifies the game window first and explains
+  how to bring it back, while opening the GUI no longer requires the game to be running
+  (the doctor gained --allow-no-window for that).
+---
+ scripts/launch_okww.command | 92 +++++++++++++++++++++++++++++++++++--
+ scripts/macos_doctor.py     | 13 ++++--
+ src/task/FarmEchoTask.py    | 45 +++++++++++++++++-
+ 3 files changed, 142 insertions(+), 8 deletions(-)
+
+diff --git a/scripts/launch_okww.command b/scripts/launch_okww.command
+index 2a751ef..47673c2 100755
+--- a/scripts/launch_okww.command
++++ b/scripts/launch_okww.command
+@@ -110,7 +110,7 @@ export OK_MACOS_HELPER="${OK_MACOS_HELPER:-$ROOT/ok-ww/cache/macos/ok-macos-help
+ cd "$ROOT/ok-ww" || exit 1
+ 
+ echo "======================= 自检 ======================="
+-"$PY" scripts/macos_doctor.py
++"$PY" scripts/macos_doctor.py --allow-no-window
+ status=$?
+ if [ "$status" -ne 0 ]; then
+   echo
+@@ -134,5 +134,91 @@ fi
+ 
+ echo
+ echo "===================== 启动 OK-WW ====================="
+-echo "提示：任务运行期间游戏必须保持前台；F9 停止/继续，鼠标甩到屏幕左上角可急停。"
+-exec "$PY" main.py
++
++# 菜单：双击运行时会问一句；带参数运行（bash 启动\ OKWW.command 2）时跳过提问。
++# 刷取任务期间游戏必须保持前台，所以这里先把它说明白。
++set_farm_count() {
++  "$PY" - "$1" <<'EOF'
++import json, sys
++from pathlib import Path
++path = Path('configs/FarmEchoTask.json')
++config = json.loads(path.read_text()) if path.exists() else {}
++config['Repeat Farm Count'] = int(sys.argv[1])
++path.write_text(json.dumps(config, ensure_ascii=False, indent=4))
++print(f'  Repeat Farm Count = {sys.argv[1]}')
++EOF
++}
++
++game_window_ready() {
++  local count
++  count=$("$PY" - <<'EOF'
++import json, subprocess, sys
++from pathlib import Path
++helper = Path('cache/macos/ok-macos-helper')
++try:
++    out = subprocess.run([str(helper), 'list'], capture_output=True, text=True, timeout=20).stdout
++    windows = json.loads(out or '[]')
++except Exception:
++    print(0); raise SystemExit
++print(sum(1 for item in windows if 'kuro' in str(item.get('bundleIdentifier', '')).lower()))
++EOF
++)
++  if [ "${count:-0}" -gt 0 ]; then
++    return 0
++  fi
++  echo "❌ 现在看不到《鸣潮》窗口。"
++  echo "   先把它开起来（GUI 顶栏的「启动游戏(F9)」，或直接双击游戏图标），进到游戏里再重试。"
++  echo "   注意：窗口被最小化/移到别的桌面空间时也读不到。"
++  read -n 1 -s -r -p "按任意键退出..."
++  return 1
++}
++
++run_farm() {
++  game_window_ready || exit 1
++  echo "提示：运行期间游戏必须保持前台；F9 停止/继续，鼠标甩到屏幕左上角可急停。"
++  echo "       想中途停止：回到这个终端按 Ctrl+C。"
++  echo
++  exec "$PY" scripts/macos_dry_run.py --task FarmEchoTask --seconds "$1"
++}
++
++choice="${1:-}"
++if [ -z "$choice" ]; then
++  echo "请选择要做什么（直接回车 = 打开 GUI）："
++  echo "  1) 打开 GUI（默认；在界面里点任务开始）"
++  echo "  2) 刷 3 遍（约 2-3 分钟，前台运行）"
++  echo "  3) 挂机 1 小时（前台运行）"
++  echo "  4) 只跑自检，不开 GUI"
++  echo "  5) 退出"
++  echo
++  read -r -p "输入编号 [1]: " choice
++  choice="${choice:-1}"
++fi
++
++case "$choice" in
++  2)
++    echo
++    echo "===================== 刷 3 遍 ====================="
++    set_farm_count 3
++    run_farm 900
++    ;;
++  3)
++    echo
++    echo "===================== 挂机 1 小时 ====================="
++    set_farm_count 10000
++    run_farm 3600
++    ;;
++  4)
++    echo
++    echo "自检完成，未启动 GUI。"
++    read -n 1 -s -r -p "按任意键退出..."
++    exit 0
++    ;;
++  5)
++    echo "已退出。"
++    exit 0
++    ;;
++  *)
++    echo "提示：任务运行期间游戏必须保持前台；F9 停止/继续，鼠标甩到屏幕左上角可急停。"
++    exec "$PY" main.py
++    ;;
++esac
+diff --git a/scripts/macos_doctor.py b/scripts/macos_doctor.py
+index a87ac97..98c12eb 100644
+--- a/scripts/macos_doctor.py
++++ b/scripts/macos_doctor.py
+@@ -65,6 +65,8 @@ def parse_args():
+     parser.add_argument('--snapshot', type=Path, help='write one window PNG to this path')
+     parser.add_argument('--perf', action='store_true', help='also benchmark YOLO/OCR costs')
+     parser.add_argument('--seconds', type=float, default=2.0, help='capture sampling window')
++    parser.add_argument('--allow-no-window', action='store_true',
++                        help='treat a closed game as a warning (for opening the GUI first)')
+     return parser.parse_args()
+ 
+ 
+@@ -301,7 +303,7 @@ def check_permissions(helper, prompt: bool, open_settings: bool = False) -> dict
+ 
+ 
+ # ------------------------------------------------------------------------ window
+-def check_window(helper, macos_config: dict):
++def check_window(helper, macos_config: dict, allow_no_window: bool = False):
+     print('\n== 游戏窗口 ==')
+     from ok.platform.macos.window import MacWindow
+ 
+@@ -324,8 +326,11 @@ def check_window(helper, macos_config: dict):
+             f"({int(item.get('width') or 0)}x{int(item.get('height') or 0)})"
+             for item in candidates if item.get('onScreen')
+         ][:12]
+-        record(FAIL, '没找到《鸣潮》窗口',
+-               '先启动游戏并进入大世界。已看到的前台窗口: ' + (' | '.join(visible) if visible else '无'))
++        # Opening the GUI before the game is a normal thing to do, so that case only
++        # warns; a farming run still needs the window, and the launcher checks it there.
++        record(WARN if allow_no_window else FAIL, '没找到《鸣潮》窗口',
++               '先启动游戏并进入大世界（GUI 顶栏的「启动游戏」也能拉起）。已看到的前台窗口: '
++               + (' | '.join(visible) if visible else '无'))
+         window.stop()
+         return window, None
+ 
+@@ -648,7 +653,7 @@ def main() -> int:
+     check_helper(helper)
+     permissions = check_permissions(helper, args.prompt_permissions, args.open_settings)
+     if permissions.get('screenRecording'):
+-        window, _ = check_window(helper, macos_config)
++        window, _ = check_window(helper, macos_config, args.allow_no_window)
+         if window and window.exists:
+             check_capture(window, macos_config, args.seconds, args.snapshot)
+         check_input(helper, window, permissions, args.input, macos_config)
+diff --git a/src/task/FarmEchoTask.py b/src/task/FarmEchoTask.py
+index 62b04f0..c703198 100644
+--- a/src/task/FarmEchoTask.py
++++ b/src/task/FarmEchoTask.py
+@@ -15,9 +15,52 @@ logger = Logger.get_logger(__name__)
+ class FarmEchoTask(WWOneTimeTask, BaseCombatTask):
+     owns_switch_healer_config = True
+ 
++    # How the settings are named on the task card, so the player can see what the run
++    # will actually do without expanding the card.
++    TELEPORT_LABELS = {
++        'No': '不传送',
++        'Weekly Challenge': '战歌重奏',
++        'Boss Challenge': '讨伐强敌',
++        'Special Nightmare': '特异梦魇',
++    }
++    PICKUP_LABELS = {'Yolo': '智能拾取', 'Run in Circle': '绕圈', 'Walk': '步行'}
++
++    @property
++    def description(self):
++        """Base text plus the settings that decide how the run behaves."""
++        text = getattr(self, '_description', '') or ''
++        summary = self.current_settings_summary()
++        return f'{text} ｜ {summary}' if summary else text
++
++    @description.setter
++    def description(self, value):
++        self._description = value
++
++    def current_settings_summary(self):
++        try:
++            config = self.config
++        except Exception:  # noqa: BLE001 - a missing config must not break the GUI
++            return ''
++        teleport = config.get('Teleport to Boss', 'No')
++        parts = [self.TELEPORT_LABELS.get(teleport, str(teleport))]
++        if teleport == 'Weekly Challenge':
++            parts.append(f'第{config.get("Which Weekly Boss to Teleport", 1)}个')
++        elif teleport == 'Boss Challenge':
++            parts.append(f'第{config.get("Which Boss Challenge to Teleport", 1)}个')
++        elif teleport == 'Special Nightmare':
++            parts.append(f'第{config.get("Which Special Nightmare to Teleport", 1)}个')
++        if teleport != 'No':
++            parts.append(f'推荐等级{config.get("Boss Level", "80")}')
++        parts.append(self.PICKUP_LABELS.get(config.get('Echo Pickup Method', 'Yolo'),
++                                            str(config.get('Echo Pickup Method'))))
++        parts.append('只打主输出' if config.get('Do Not Switch Characters') else '自动轮换')
++        count = config.get('Repeat Farm Count', 1)
++        parts.append(f'刷{count}遍' if count and count < 1000 else '反复刷')
++        return ' · '.join(parts)
++
+     def __init__(self, *args, **kwargs):
+         super().__init__(*args, **kwargs)
+-        self.description = "Click Start after Entering Dungeon or Teleporting to The Boss"
++        self.description = "进副本或传送到 Boss 后点开始"
+         self.name = "🌀 Farm 4C Echo in Dungeon/World"
+         self.default_config.update({
+             'Teleport to Boss': 'No',
+-- 
+2.56.1
+

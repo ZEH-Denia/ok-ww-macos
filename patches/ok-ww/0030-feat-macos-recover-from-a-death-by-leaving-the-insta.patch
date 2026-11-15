@@ -1,0 +1,120 @@
+From 404bfa6449afc0d3fd85caec9a788b6bbca34081 Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Sun, 4 Oct 2026 22:17:03 +0800
+Subject: [PATCH 30/48] feat(macos): recover from a death by leaving the
+ instance and entering again
+
+The waypoint heal upstream uses needs map icon templates that do not match this
+client, so the recovery is now: close the death popup, leave the instance (esc then
+the confirm button, matched exactly because the dialog's title contains the same
+word), wait for the open world, and re-enter the configured boss challenge with the
+already verified book flow. Entering a challenge restores the team, so the run
+continues with the main DPS alive. Upstream's path stays as the fallback.
+---
+ src/task/BaseCombatTask.py |  7 +++++
+ src/task/BaseWWTask.py     | 57 +++++++++++++++++++++++++++++++++++---
+ 2 files changed, 60 insertions(+), 4 deletions(-)
+
+diff --git a/src/task/BaseCombatTask.py b/src/task/BaseCombatTask.py
+index dc2f028..5dca14f 100644
+--- a/src/task/BaseCombatTask.py
++++ b/src/task/BaseCombatTask.py
+@@ -238,6 +238,13 @@ class BaseCombatTask(CombatCheck):
+         """角色死亡恢复：关闭弹窗 → 传最近传送点回血。"""
+         try:
+             self.close_revive_popup()  # ① 关闭复活弹窗 (点按钮优先, esc 兜底)
++            # On macOS the waypoint heal needs map icon templates that do not match
++            # this client, so the recovery is: leave the instance and enter again - the
++            # game restores the team on entry, and that entry flow is already verified.
++            reenter = getattr(self, 'leave_instance_and_reenter', None)
++            if callable(reenter) and reenter():
++                logger.info('revive_action: recovered by re-entering the instance')
++                return True
+             if self.realm_entry_at_heal_point and self.in_realm():
+                 self.ensure_main(time_out=120)  # 退本回到信标, 游戏自动回血
+                 logger.info('revive_action: left realm at heal point, skip teleport')
+diff --git a/src/task/BaseWWTask.py b/src/task/BaseWWTask.py
+index d2977be..5425c43 100644
+--- a/src/task/BaseWWTask.py
++++ b/src/task/BaseWWTask.py
+@@ -140,7 +140,7 @@ class BaseWWTask(BaseTask):
+         'gray_book_all_monsters': ['残象聚落', '梦魇夜除'],
+     }
+ 
+-    def ocr_buttons(self, name, box=None, raise_if_not_found=False, labels_override=None):
++    def ocr_buttons(self, name, box=None, raise_if_not_found=False, labels_override=None, exact=False):
+         """Locate a button by reading its label (macOS fallback).
+ 
+         Measured on the live client: boss_proceed matches at 0.0 while the button it
+@@ -161,9 +161,11 @@ class BaseWWTask(BaseTask):
+                 box = self.box_of_screen(0.80, 0.229, 0.995, 0.861)
+             for attempt in range(3):
+                 for label in labels:
+-                    logger.info(f'OCR fallback: looking for {name} as «{label}» '
+-                                f'(attempt {attempt + 1}) in {box}')
+-                    found = self.ocr(box=box, match=re.compile(re.escape(label)))
++                    logger.info(f'OCR fallback: looking for {name} as «{label}»'
++                                f'{"(exact)" if exact else ""} (attempt {attempt + 1}) in {box}')
++                    pattern = re.compile(f'^\\s*{re.escape(label)}\\s*$') if exact \
++                        else re.compile(re.escape(label))
++                    found = self.ocr(box=box, match=pattern)
+                     if found:
+                         boxes = found if isinstance(found, list) else [found]
+                         result = [Box(item.x, item.y, item.width, item.height, 0.9, name) for item in boxes]
+@@ -728,6 +730,53 @@ class BaseWWTask(BaseTask):
+         logger.info(f'no echo found in {seconds:.0f}s, moving on')
+         return False
+ 
++    def leave_instance(self, timeout=40.0):
++        """Leave the current domain/arena and wait for the open world.
++
++        The confirm dialog shows 「确认离开」 as its *title* and 「确认」 as the button, so
++        the button click has to match exactly - a substring match clicks the title and
++        nothing happens.
++        """
++        deadline = time.time() + timeout
++        while time.time() < deadline:
++            if self.in_team_and_world():
++                return True
++            self.send_key('esc', after_sleep=1.5)
++            for labels in (['确认'], ['退出副本'], ['返回大世界'], ['离开秘境']):
++                found = self.ocr_buttons('leave_instance', labels_override=labels, exact=True)
++                if found:
++                    logger.info(f'leaving the instance: clicked «{labels[0]}»')
++                    self.click_box(found[0], after_sleep=3)
++                    break
++            else:
++                self.sleep(1.5)
++            if self.wait_in_team_and_world(time_out=20, raise_if_not_found=False):
++                return True
++        return self.in_team_and_world()
++
++    def leave_instance_and_reenter(self):
++        """Recover from a death by re-entering the challenge: entering heals the team.
++
++        Upstream heals by travelling to a map waypoint, but those are icon templates and
++        they do not match this client. Leaving and re-entering uses the same book flow
++        that is already verified end to end, and the game restores the team on entry.
++        """
++        if sys.platform != 'darwin':
++            return False
++        teleport = getattr(self, 'teleport_to_configured_boss', None)
++        if not callable(teleport) or not getattr(self, 'teleport_to_boss_enabled', lambda: False)():
++            return False
++        if not self.leave_instance():
++            logger.error('could not leave the instance after a death')
++            return False
++        try:
++            teleport()
++            logger.info('re-entered the challenge after a death')
++            return True
++        except Exception as error:  # noqa: BLE001 - fall back to upstream's heal
++            logger.error(f're-entering the challenge failed: {error}')
++            return False
++
+     def pick_f(self, handle_claim=True):
+         if self.find_pick_up_f(target_text=self.pick_up_text())[0]:
+             self.send_key('f', after_sleep=1)
+-- 
+2.56.1
+

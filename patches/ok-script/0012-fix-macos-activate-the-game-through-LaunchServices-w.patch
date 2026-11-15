@@ -1,0 +1,83 @@
+From 1bbde7ccbf284c896238a08fc93ba9a77c10e2d8 Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Sun, 4 Oct 2026 18:48:00 +0800
+Subject: [PATCH 12/35] fix(macos): activate the game through LaunchServices
+ when AX activation is refused
+
+Measured on the live client: NSRunningApplication.activateWithOptions starts
+failing with 'Failed to activate' once the process is a known TCC client without an
+Accessibility grant, which breaks both the foreground-only input and the in-process
+capture (an off-screen window cannot be captured at all). Falling back to
+'open -b <bundle id>' activates the game with no permission at all.
+---
+ ok/device/capture_methods/macos_cgwindow.py |  6 ++++
+ ok/platform/macos/window.py                 | 36 ++++++++++++++++++++-
+ 2 files changed, 41 insertions(+), 1 deletion(-)
+
+diff --git a/ok/device/capture_methods/macos_cgwindow.py b/ok/device/capture_methods/macos_cgwindow.py
+index dc5beb6..464ebf4 100644
+--- a/ok/device/capture_methods/macos_cgwindow.py
++++ b/ok/device/capture_methods/macos_cgwindow.py
+@@ -95,6 +95,12 @@ class CGWindowListCaptureMethod(MacCanvasMapping, BaseCaptureMethod):
+                 logger.warning(
+                     f"CGWindowList returned no image for window {self.mac_window.window_id} "
+                     f"({self._capture_failures} times); is the window minimized or gone?")
++            if self._capture_failures % max(1, self.fps // 2) == 0:
++                # An off-screen window cannot be captured: ask for it back, which
++                # is also what the task needs for input to be delivered.
++                ensure = getattr(self.mac_window, 'ensure_foreground', None)
++                if callable(ensure):
++                    ensure(1.0)
+             return self._latest_frame
+ 
+         self._capture_failures = 0
+diff --git a/ok/platform/macos/window.py b/ok/platform/macos/window.py
+index e524fc8..b383474 100644
+--- a/ok/platform/macos/window.py
++++ b/ok/platform/macos/window.py
+@@ -304,7 +304,41 @@ class MacWindow:
+         if result.returncode == 0:
+             self.do_update_window_size()
+             return True
+-        logger.warning(f"failed to activate macOS app: {result.stderr.strip()}")
++        # NSRunningApplication.activateWithOptions is refused once the process is a
++        # known TCC client but has no Accessibility grant ("Failed to activate"), so
++        # fall back to LaunchServices activation, which needs no permission at all.
++        logger.info(
++            f"helper activation refused ({result.stderr.strip() or 'unknown reason'}); "
++            "asking LaunchServices to activate the game")
++        if self._activate_via_launch_services():
++            return True
++        return False
++
++    def _activate_via_launch_services(self) -> bool:
++        import subprocess
++
++        candidates = []
++        if self.bundle_id:
++            candidates.append(['open', '-b', self.bundle_id])
++        if self.owner_name:
++            candidates.append(['open', '-a', self.owner_name])
++        for command in candidates:
++            try:
++                completed = subprocess.run(command, capture_output=True, text=True, timeout=5)
++            except Exception as error:  # noqa: BLE001
++                logger.debug(f"{command} failed: {error}")
++                continue
++            if completed.returncode != 0:
++                logger.debug(f"{command} returned {completed.returncode}: {completed.stderr.strip()}")
++                continue
++            # Activation is asynchronous; give the window server a moment, then
++            # report the truth from the refreshed geometry.
++            for _ in range(6):
++                time.sleep(0.05)
++                self.do_update_window_size()
++                if self.is_foreground():
++                    return True
++            return False
+         return False
+ 
+     def ensure_foreground(self, min_interval: float = 2.0) -> bool:
+-- 
+2.56.1
+

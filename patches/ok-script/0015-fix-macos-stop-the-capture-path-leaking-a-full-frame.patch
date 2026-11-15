@@ -1,0 +1,130 @@
+From 4be835964d2c67ec0591f3afc7e318cb5b4af7cc Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Sun, 4 Oct 2026 19:09:26 +0800
+Subject: [PATCH 15/35] fix(macos): stop the capture path leaking a full frame
+ per call
+
+Long-run evidence: the capture grew by ~7.9 MB per frame (6.3 GB after 800 frames,
+2.8 GB after six minutes of real capture), which would end an unattended farming
+session within minutes.
+
+Measured alternatives on macOS 27:
+* CGDataProviderCopyData + bytes(): retains the image's backing store per frame
+* objc.autorelease_pool() around the call: ~30 MB per frame, far worse
+* CFRelease on the returned objects: PyObjC owns them, double free -> crash
+* CGBitmapContextCreate into our own ctypes buffer: flat at 347 MB over 800 frames
+
+The last one is now used for both window and screen captures; it is also the
+correct 25-26 ms/frame path (39 FPS ceiling).
+---
+ ok/platform/macos/cgwindow.py | 65 ++++++++++++++++++++++++-----------
+ 1 file changed, 44 insertions(+), 21 deletions(-)
+
+diff --git a/ok/platform/macos/cgwindow.py b/ok/platform/macos/cgwindow.py
+index 760f493..dd79590 100644
+--- a/ok/platform/macos/cgwindow.py
++++ b/ok/platform/macos/cgwindow.py
+@@ -4,21 +4,33 @@ ScreenCaptureKit's ``SCStream`` needs a helper process and, on some machines and
+ macOS builds, dies with ``SCStreamErrorDomain -3805`` ("the application connection
+ was interrupted") without ever delivering a frame. ``CGWindowListCreateImage``
+ still works in-process through PyObjC and is an order of magnitude faster than the
+-``screencapture(1)`` fallback (measured 8.4 ms/frame for a 1728x1182 window, i.e.
+-~119 FPS, versus 4.3 FPS), so it is the preferred macOS backend.
++``screencapture(1)`` fallback (measured 22-26 ms/frame for a 1728x1182 window versus
++4.3 FPS), so it is the preferred macOS backend.
+ 
+-The API is deprecated but functional; ScreenCaptureKit stays available through the
+-``capture_method`` config for machines where the stream works.
++Reading the pixels goes through a bitmap context drawn into a buffer we own.
++Two alternatives were measured and rejected on macOS 27:
++
++* ``CGDataProviderCopyData`` + ``bytes()``: leaks the image's backing store,
++  ~7.9 MB per frame (6.3 GB after 800 frames) which ends a farming session.
++* wrapping the capture in ``objc.autorelease_pool()``: far worse, ~30 MB per frame.
++* explicitly ``CFRelease``-ing the returned objects: PyObjC owns them, so that
++  crashes the process.
++
++The bitmap context path holds steady at ~344 MB over 800 frames.
+ """
+ 
+ from __future__ import annotations
+ 
++import ctypes
++
+ import numpy as np
+ 
+ from ok.util.logger import Logger
+ 
+ logger = Logger.get_logger(__name__)
+ 
++_color_space = None
++
+ 
+ def quartz_available() -> bool:
+     try:
+@@ -29,6 +41,15 @@ def quartz_available() -> bool:
+         return False
+ 
+ 
++def _bitmap_color_space():
++    global _color_space
++    if _color_space is None:
++        import Quartz
++
++        _color_space = Quartz.CGColorSpaceCreateDeviceRGB()
++    return _color_space
++
++
+ def capture_window_image(window_id: int | None = None, *, helper=None):
+     """Capture one window (or the whole screen) as a BGR numpy array."""
+     import Quartz
+@@ -51,27 +72,29 @@ def capture_window_image(window_id: int | None = None, *, helper=None):
+ 
+ 
+ def image_to_bgr(image) -> np.ndarray | None:
+-    """Convert a CGImage into a BGR numpy array without re-encoding it."""
++    """Draw a CGImage into our own buffer and return it as BGR."""
+     import Quartz
+ 
+     width = int(Quartz.CGImageGetWidth(image))
+     height = int(Quartz.CGImageGetHeight(image))
+     if width <= 0 or height <= 0:
+         return None
+-    bytes_per_row = int(Quartz.CGImageGetBytesPerRow(image))
+-    provider = Quartz.CGImageGetDataProvider(image)
+-    if provider is None:
+-        return None
+-    data = Quartz.CGDataProviderCopyData(provider)
+-    if data is None:
+-        return None
+-    buffer = bytes(data)
+-    expected = bytes_per_row * height
+-    if len(buffer) < expected:
+-        logger.warning(f"CGImage payload too small: {len(buffer)} < {expected}")
++
++    buffer = (ctypes.c_ubyte * (width * 4 * height))()
++    context = Quartz.CGBitmapContextCreate(
++        buffer,
++        width,
++        height,
++        8,
++        width * 4,
++        _bitmap_color_space(),
++        Quartz.kCGBitmapByteOrder32Little | Quartz.kCGImageAlphaPremultipliedFirst,
++    )
++    if context is None:
++        logger.warning("CGBitmapContextCreate returned None")
+         return None
+-    rows = np.frombuffer(buffer, dtype=np.uint8, count=expected).reshape(height, bytes_per_row)
+-    # CGWindowListCreateImage returns 32-bit premultiplied BGRA with possible row
+-    # padding, which is exactly what the ScreenCaptureKit path already handles.
+-    pixels = rows[:, : width * 4].reshape(height, width, 4)
+-    return pixels[:, :, :3].copy()
++    # The context is released by PyObjC; calling CGContextRelease here crashes.
++    Quartz.CGContextDrawImage(context, Quartz.CGRectMake(0, 0, width, height), image)
++    pixels = np.frombuffer(buffer, dtype=np.uint8).reshape(height, width, 4)
++    # Premultiplied BGRA written into our buffer, in the buffer's own byte order.
++    return np.ascontiguousarray(pixels[:, :, :3])
+-- 
+2.56.1
+

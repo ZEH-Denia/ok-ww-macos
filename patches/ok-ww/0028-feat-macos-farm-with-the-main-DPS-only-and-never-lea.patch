@@ -1,0 +1,141 @@
+From 99d0907192df3e231ff31cc94db3161d5a12267a Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Sun, 4 Oct 2026 22:10:25 +0800
+Subject: [PATCH 28/48] feat(macos): farm with the main DPS only, and never
+ leave a drop behind
+
+Two requests from the player:
+
+* farm with the main DPS (Hiyuki) and do not rotate: a new 'Do Not Switch
+  Characters' option keeps the field character attacking. If someone else happens to
+  be in the field the normal rules run once, so the main DPS comes back first and is
+  locked in from then on. The team is also no longer switched to a healer before and
+  after combat.
+* never leave an echo on the ground: after combat ends in an instance the task clicked
+  the retry button with the drop still lying there (the short circle sweep missed it).
+  A longer sweep now runs first, pressing F on any prompt it reads, and it only stops
+  after several empty passes.
+---
+ src/task/AutoCombatTask.py |  1 +
+ src/task/BaseCombatTask.py | 15 +++++++++++++++
+ src/task/BaseWWTask.py     | 35 +++++++++++++++++++++++++++++++++++
+ src/task/FarmEchoTask.py   |  5 +++++
+ 4 files changed, 56 insertions(+)
+
+diff --git a/src/task/AutoCombatTask.py b/src/task/AutoCombatTask.py
+index 4e036dd..4341b9c 100644
+--- a/src/task/AutoCombatTask.py
++++ b/src/task/AutoCombatTask.py
+@@ -23,6 +23,7 @@ class AutoCombatTask(BaseCombatTask, TriggerTask):
+             'Use Liberation': True,
+             'Check Levitator': True,
+             'Switch to Healer before and after Combat': True,
++            'Do Not Switch Characters': False,
+         })
+         self.config_description = {
+             'Auto Target': 'Turn off to enable auto combat only when manually target enemy using middle click',
+diff --git a/src/task/BaseCombatTask.py b/src/task/BaseCombatTask.py
+index 3cf58ec..104e3a4 100644
+--- a/src/task/BaseCombatTask.py
++++ b/src/task/BaseCombatTask.py
+@@ -591,6 +591,13 @@ class BaseCombatTask(CombatCheck):
+             free_intro (bool, optional): 是否强制认为拥有入场技 (通常在协奏值满时)。默认为 False。
+             target_low_con (bool, optional): 是否优先切换到协奏值较低的角色。默认为 False。
+         """
++        if self.keep_current_char_only() and getattr(current_char, 'is_main_dps', False):
++            # The player asked for the main DPS to do all the farming: keep attacking
++            # instead of rotating through the team. If someone else is in the field the
++            # normal rules still run once, so the main DPS gets brought back in first.
++            logger.debug(f'character switching disabled, staying on {current_char}')
++            current_char.continues_normal_attack(0.2)
++            return
+         has_intro = free_intro
+         current_con = 0
+         self.update_lib_portrait_icon()
+@@ -771,6 +778,14 @@ class BaseCombatTask(CombatCheck):
+             if current_char and not current_char.is_healer and has_healer:
+                 current_char.switch_other_char(allow_auto_combat=True)
+ 
++    def keep_current_char_only(self):
++        """True when the player wants to farm with the current character only."""
++        config_task = self
++        if not getattr(self, 'owns_switch_healer_config', False):
++            from src.task.AutoCombatTask import AutoCombatTask
++            config_task = self.get_task_by_class(AutoCombatTask) or self
++        return bool(config_task.config.get('Do Not Switch Characters', False))
++
+     def switch_healer_enabled(self):
+         config_task = self
+         if not self.owns_switch_healer_config:
+diff --git a/src/task/BaseWWTask.py b/src/task/BaseWWTask.py
+index a6ff0b1..d2977be 100644
+--- a/src/task/BaseWWTask.py
++++ b/src/task/BaseWWTask.py
+@@ -693,6 +693,41 @@ class BaseWWTask(BaseTask):
+                 self.log_debug('found a echo picked')
+                 return True
+ 
++    def ensure_echo_collected(self, seconds=25.0):
++        """Keep looking for a dropped echo before the flow moves on (macOS).
++
++        Measured: after a boss died the task clicked 重新挑战 with the echo still on
++        the ground, because the short circle sweep happened to miss it. This sweep
++        runs longer, presses F on any prompt it reads, and only gives up after a few
++        empty passes - an echo left behind is a wasted run.
++        """
++        if sys.platform != 'darwin':
++            return False
++        if self.pick_echo():
++            logger.info('echo collected right away')
++            return True
++        directions = ['w', 'a', 's', 'd']
++        duration = 0.8
++        index = 0
++        deadline = time.time() + seconds
++        empty = 0
++        while time.time() < deadline:
++            if self.pick_echo():
++                logger.info(f'echo collected after {index} sweep steps')
++                return True
++            if empty >= 8:
++                break
++            empty += 1
++            self.send_key(directions[index % 4], after_sleep=0)
++            self.send_key_down(directions[index % 4])
++            self.sleep(duration)
++            self.send_key_up(directions[index % 4])
++            index += 1
++            if index > 2 and index % 2 == 0:
++                duration += 0.8
++        logger.info(f'no echo found in {seconds:.0f}s, moving on')
++        return False
++
+     def pick_f(self, handle_claim=True):
+         if self.find_pick_up_f(target_text=self.pick_up_text())[0]:
+             self.send_key('f', after_sleep=1)
+diff --git a/src/task/FarmEchoTask.py b/src/task/FarmEchoTask.py
+index 776ec6a..42e0fcd 100644
+--- a/src/task/FarmEchoTask.py
++++ b/src/task/FarmEchoTask.py
+@@ -28,6 +28,7 @@ class FarmEchoTask(WWOneTimeTask, BaseCombatTask):
+             'Echo Pickup Method': 'Walk',
+             'Use Liberation': True,
+             'Switch to Healer before and after Combat': True,
++            'Do Not Switch Characters': False,
+             'Which Weekly Boss to Teleport': 1,
+             'Which Boss Challenge to Teleport': 1,
+             'Which Special Nightmare to Teleport': 1,
+@@ -193,6 +194,10 @@ class FarmEchoTask(WWOneTimeTask, BaseCombatTask):
+                 else:
+                     dropped = self.walk_find_echo()
+                     logger.info(f'farm echo walk_find_echo {dropped}')
++                if not dropped and self._in_realm:
++                    # Never leave a drop behind: sweep a bit longer before the flow
++                    # moves on to the claim / retry step.
++                    dropped = self.ensure_echo_collected()
+                 self.incr_drop(dropped)
+                 if not self.bypass_end_wait:
+                     if dropped and not self._has_treasure:
+-- 
+2.56.1
+

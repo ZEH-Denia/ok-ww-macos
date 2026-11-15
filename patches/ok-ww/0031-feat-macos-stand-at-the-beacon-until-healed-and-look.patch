@@ -1,0 +1,93 @@
+From b66355e179c7a495d7f738d8eb3da1422ba3030d Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Sun, 4 Oct 2026 22:23:02 +0800
+Subject: [PATCH 31/48] feat(macos): stand at the beacon until healed, and look
+ wider for drop prompts
+
+Player feedback on the recovery flow and the pickup:
+
+* a death now leaves the instance, then *waits at the beacon* until the team is full
+  again (HP readout parsed from OCR) before entering the challenge - entering straight
+  away would just die again.
+* drop prompts are looked up on the whole frame when the centre search box misses,
+  because the camera moves while walking to a drop; a level 80 boss always drops, so a
+  missed prompt means a wasted run.
+* the claim popup stays cancelled, as before, but only after the drop has been
+  collected (ensure_echo_collected runs first).
+---
+ src/task/BaseWWTask.py | 45 ++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 45 insertions(+)
+
+diff --git a/src/task/BaseWWTask.py b/src/task/BaseWWTask.py
+index 5425c43..a6a66f5 100644
+--- a/src/task/BaseWWTask.py
++++ b/src/task/BaseWWTask.py
+@@ -166,6 +166,10 @@ class BaseWWTask(BaseTask):
+                     pattern = re.compile(f'^\\s*{re.escape(label)}\\s*$') if exact \
+                         else re.compile(re.escape(label))
+                     found = self.ocr(box=box, match=pattern)
++                    if not found and not exact and box is not None:
++                        # A drop prompt is not always inside the centre box (the camera
++                        # moves while walking to it), so look at the whole frame too.
++                        found = self.ocr(box=None, match=pattern)
+                     if found:
+                         boxes = found if isinstance(found, list) else [found]
+                         result = [Box(item.x, item.y, item.width, item.height, 0.9, name) for item in boxes]
+@@ -754,6 +758,44 @@ class BaseWWTask(BaseTask):
+                 return True
+         return self.in_team_and_world()
+ 
++    HP_READOUT_PATTERN = re.compile(r'(\d{3,6})\s*/\s*(\d{3,6})')
++
++    def read_team_hp_percent(self):
++        """Return the active character's HP as a fraction, or None when unreadable.
++
++        Teleporting back to a beacon restores the team, and the player wants the bot to
++        actually stand there until it is full before entering again.
++        """
++        try:
++            texts = self.ocr(box=self.box_of_screen(0.33, 0.945, 0.63, 0.995), name='hp_readout')
++        except Exception as error:  # noqa: BLE001 - a failed read must not break recovery
++            logger.debug(f'HP read failed: {error}')
++            return None
++        for text in texts or []:
++            match = self.HP_READOUT_PATTERN.search(getattr(text, 'name', '') or '')
++            if match:
++                current, total = int(match.group(1)), int(match.group(2))
++                if total > 0:
++                    return current / total
++        return None
++
++    def wait_until_healed(self, timeout=30.0, target=0.98):
++        """Stand at the beacon until the team is full again (macOS recovery step)."""
++        if sys.platform != 'darwin':
++            return False
++        deadline = time.time() + timeout
++        best = None
++        while time.time() < deadline:
++            percent = self.read_team_hp_percent()
++            if percent is not None:
++                best = percent if best is None else max(best, percent)
++                logger.info(f'healing at the beacon: HP {percent * 100:.0f}%')
++                if percent >= target:
++                    return True
++            self.sleep(1.5)
++        logger.info(f'healing wait finished (best read {best and round(best * 100)}%)')
++        return False
++
+     def leave_instance_and_reenter(self):
+         """Recover from a death by re-entering the challenge: entering heals the team.
+ 
+@@ -769,6 +811,9 @@ class BaseWWTask(BaseTask):
+         if not self.leave_instance():
+             logger.error('could not leave the instance after a death')
+             return False
++        # The player's rule: back to the open world, stand by the beacon until the team
++        # is healed up, and only then enter the instance again.
++        self.wait_until_healed()
+         try:
+             teleport()
+             logger.info('re-entered the challenge after a death')
+-- 
+2.56.1
+

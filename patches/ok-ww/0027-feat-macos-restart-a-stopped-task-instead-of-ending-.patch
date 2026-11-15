@@ -1,0 +1,88 @@
+From 945a2c4bcd8da2bdddff1b05e6f08fec78b86750 Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Sun, 4 Oct 2026 22:07:46 +0800
+Subject: [PATCH 27/48] feat(macos): restart a stopped task instead of ending
+ the run
+
+Farming means running for hours, but the task stops on its own after a few rounds
+(a WaitFailedException, a monthly-card detour). The runner now restarts it until the
+requested time is up and reports how many echoes have been collected on the way.
+---
+ scripts/macos_dry_run.py | 42 ++++++++++++++++++++++++++++++++--------
+ 1 file changed, 34 insertions(+), 8 deletions(-)
+
+diff --git a/scripts/macos_dry_run.py b/scripts/macos_dry_run.py
+index c50c968..88bba1e 100644
+--- a/scripts/macos_dry_run.py
++++ b/scripts/macos_dry_run.py
+@@ -42,11 +42,21 @@ MARKERS = (
+ )
+ 
+ 
++def count_echoes(log_path: Path, since: float) -> list[str]:
++    if not log_path.is_file():
++        return []
++    stamp = time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(since))
++    return [line for line in log_path.read_text(encoding='utf-8', errors='ignore').splitlines()
++            if line[:19] >= stamp and 'echo collected' in line]
++
++
+ def parse_args():
+     parser = argparse.ArgumentParser(description=__doc__)
+     parser.add_argument('--task', default='FarmEchoTask', help='task name to dry-run')
+     parser.add_argument('--seconds', type=float, default=45.0, help='how long to run')
+     parser.add_argument('--log', type=Path, default=APP_DIR / 'logs' / 'ok-script.log')
++    parser.add_argument('--restart-delay', type=float, default=5.0,
++                        help='seconds to wait before restarting a task that stopped')
+     return parser.parse_args()
+ 
+ 
+@@ -115,14 +125,27 @@ def main() -> int:
+     result = {'error': None}
+ 
+     def run():
+-        try:
+-            # run_task builds its own headless OK instance; creating one here as
+-            # well would leave two apps fighting over the executor state.
+-            run_task(dict(okww_config.config), task=task_name)
+-        except SystemExit:
+-            pass
+-        except BaseException as error:  # noqa: BLE001 - reported below
+-            result['error'] = f'{type(error).__name__}: {error}'
++        # A task can stop on its own (a WaitFailedException after a few rounds, a
++        # monthly-card detour). Farming means running for hours, so the runner
++        # restarts it instead of giving up - that is what "farm repeatedly" needs.
++        attempts = 0
++        deadline_local = time.time() + args.seconds
++        while time.time() < deadline_local:
++            attempts += 1
++            try:
++                # run_task builds its own headless OK instance; creating one here as
++                # well would leave two apps fighting over the executor state.
++                run_task(dict(okww_config.config), task=task_name)
++            except SystemExit:
++                return
++            except BaseException as error:  # noqa: BLE001 - reported below
++                result['error'] = f'{type(error).__name__}: {error}'
++            if time.time() >= deadline_local:
++                return
++            print(f'   任务第 {attempts} 次结束，{max(3.0, args.restart_delay):.0f} 秒后自动重开…')
++            if result['error']:
++                print(f'   原因: {result["error"]}')
++            time.sleep(max(3.0, args.restart_delay))
+ 
+     thread = threading.Thread(target=run, name='dry-run', daemon=True)
+     thread.start()
+@@ -130,6 +153,9 @@ def main() -> int:
+     deadline = time.time() + args.seconds
+     while time.time() < deadline and thread.is_alive():
+         time.sleep(0.5)
++        if args.seconds >= 300 and int(time.time()) % 300 == 0:
++            echoes = count_echoes(args.log, started_at)
++            print(f'   已运行 {(time.time() - started_at) / 60:.1f} 分钟，声骸 {len(echoes)} 个')
+ 
+     if thread.is_alive():
+         print('到时，正在停止任务…')
+-- 
+2.56.1
+

@@ -1,0 +1,89 @@
+From 2a4e22e79756f5770ad0fda00fa433e1255e6c48 Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Sun, 4 Oct 2026 21:17:19 +0800
+Subject: [PATCH 22/35] fix(macos): stop selecting a window the compositor will
+ not capture
+
+The window list can contain an id that never yields an image (a splash or dead
+window), and selection preferred the currently tracked id unconditionally - so the
+capture retried a dead id forever while a perfectly good window sat next to it
+(measured: 30 failures on 4825 while 4819 captured fine). Repeatedly failing windows
+are now excluded for 30 seconds, so selection moves to the working one.
+---
+ ok/device/capture_methods/macos_cgwindow.py |  3 ++
+ ok/platform/macos/window.py                 | 33 +++++++++++++++++++++
+ 2 files changed, 36 insertions(+)
+
+diff --git a/ok/device/capture_methods/macos_cgwindow.py b/ok/device/capture_methods/macos_cgwindow.py
+index c66cd19..ab66ebe 100644
+--- a/ok/device/capture_methods/macos_cgwindow.py
++++ b/ok/device/capture_methods/macos_cgwindow.py
+@@ -103,6 +103,9 @@ class CGWindowListCaptureMethod(MacCanvasMapping, BaseCaptureMethod):
+                 if callable(ensure):
+                     ensure(1.0)
+             if self._capture_failures in (5, 25, 100):
++                invalidate = getattr(self.mac_window, 'invalidate_window', None)
++                if callable(invalidate):
++                    invalidate(failed_id)
+                 # The tracked id may be a window that has since gone away (a startup
+                 # or splash window): re-select synchronously instead of waiting for
+                 # the poll, and keep the log honest about which id is being tried.
+diff --git a/ok/platform/macos/window.py b/ok/platform/macos/window.py
+index 732c81b..a9eb0e3 100644
+--- a/ok/platform/macos/window.py
++++ b/ok/platform/macos/window.py
+@@ -122,6 +122,11 @@ class MacWindow:
+         self.top_hwnd = 0
+         self._last_error = 0.0
+         self.do_update_window_size()
++        # Windows that the compositor will not hand an image for (splash screens,
++        # dead ids). They can still be listed, and the old selection preferred the
++        # current id forever, so the capture kept retrying a window that never yields
++        # a frame (measured: 30 failures in a row on id 4825 while 4819 worked).
++        self._unusable_windows = {}
+         self.thread = threading.Thread(
+             target=self.update_window_size,
+             daemon=True,
+@@ -175,11 +180,39 @@ class MacWindow:
+                 1.0 / point_scale_x if point_scale_x else 1.0
+             )
+ 
++    def _unusable(self) -> dict:
++        # Built lazily so the test doubles that bypass __init__ still work.
++        store = getattr(self, '_unusable_windows', None)
++        if store is None:
++            store = {}
++            self._unusable_windows = store
++        return store
++
++    def invalidate_window(self, window_id: int | None = None) -> None:
++        """Remember that a window cannot be captured, so it is not selected again."""
++        target = window_id or self.window_id
++        if not target:
++            return
++        self._unusable()[int(target)] = time.monotonic()
++        logger.info(f'macOS window {target} cannot be captured, excluding it for now')
++
++    def _usable_window(self, window_id: int) -> bool:
++        store = self._unusable()
++        stamp = store.get(int(window_id))
++        if stamp is None:
++            return True
++        if time.monotonic() - stamp > 30.0:
++            del store[int(window_id)]
++            return True
++        return False
++
+     def _select_window(self, windows: list[MacWindowInfo]) -> MacWindowInfo | None:
+         selected = []
+         for window in windows:
+             if window.width <= 10 or window.height <= 10:
+                 continue
++            if not self._usable_window(window.window_id):
++                continue
+             if self.bundle_ids and not _matches(window.bundle_id, self.bundle_ids):
+                 continue
+             if self.owner_names and not _matches(window.owner_name, self.owner_names):
+-- 
+2.56.1
+

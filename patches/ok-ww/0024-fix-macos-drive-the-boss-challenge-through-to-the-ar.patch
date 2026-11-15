@@ -1,0 +1,104 @@
+From 8e37346a4e19f5d884d855627e4e20c05c56c0c1 Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Sun, 4 Oct 2026 21:45:02 +0800
+Subject: [PATCH 24/48] fix(macos): drive the boss challenge through to the
+ arena
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Verified live: with the label fallbacks the flow now walks 图鉴 -> 讨伐强敌 ->
+直接挑战 -> the team dialog -> 开启挑战 and the character lands in the boss arena
+(Lv.90 天演溯心, objective 击败敌人).
+
+Two details mattered:
+
+* upstream's boss_proceed search box (x 0.9113-0.9613) is calibrated for a wider
+  window; on this client the buttons sit at x 0.84-0.88, so the lookup - template and
+  OCR alike - found nothing until the box was widened for the fallback.
+* the team screen can show the 「当前队伍等级偏低」 warning, whose 单人挑战 button only
+  dismisses it. The start button is 开启挑战, so the clicked label must be verified by
+  the dialog actually disappearing, otherwise the flow silently stalls there.
+---
+ src/task/BaseWWTask.py | 44 ++++++++++++++++++++++++++++++------------
+ 1 file changed, 32 insertions(+), 12 deletions(-)
+
+diff --git a/src/task/BaseWWTask.py b/src/task/BaseWWTask.py
+index 2a3e4df..44a680f 100644
+--- a/src/task/BaseWWTask.py
++++ b/src/task/BaseWWTask.py
+@@ -140,7 +140,7 @@ class BaseWWTask(BaseTask):
+         'gray_book_all_monsters': ['残象聚落', '梦魇夜除'],
+     }
+ 
+-    def ocr_buttons(self, name, box=None, raise_if_not_found=False):
++    def ocr_buttons(self, name, box=None, raise_if_not_found=False, labels_override=None):
+         """Locate a button by reading its label (macOS fallback).
+ 
+         Measured on the live client: boss_proceed matches at 0.0 while the button it
+@@ -148,20 +148,29 @@ class BaseWWTask(BaseTask):
+         teleport flow aborted with "can't find boss_proceed", so the task never
+         reached the boss and the character just stood in the instance.
+         """
+-        labels = self._OCR_BUTTON_TEXTS.get(name)
++        labels = labels_override or self._OCR_BUTTON_TEXTS.get(name)
+         if not labels:
+             return None
+         try:
+             if box is None and name in ('boss_proceed',):
+                 box = self.box_of_screen(0.9113, 0.229, 0.9613, 0.861)
+-            for label in labels:
+-                found = self.ocr(box=box, match=re.compile(re.escape(label)))
+-                if found:
+-                    boxes = found if isinstance(found, list) else [found]
+-                    result = [Box(item.x, item.y, item.width, item.height, 0.9, name) for item in boxes]
+-                    logger.info(f'OCR fallback found {name} as «{label}» x{len(result)}')
+-                    if raise_if_not_found or result:
++            if name == 'boss_proceed' and box is not None:
++                # Upstream's box (x 0.9113-0.9613) is calibrated for a wider window:
++                # on this client the 直接挑战 buttons sit around x 0.84-0.88, so the
++                # lookup has to look further left or it finds nothing at all.
++                box = self.box_of_screen(0.80, 0.229, 0.995, 0.861)
++            for attempt in range(3):
++                for label in labels:
++                    logger.info(f'OCR fallback: looking for {name} as «{label}» '
++                                f'(attempt {attempt + 1}) in {box}')
++                    found = self.ocr(box=box, match=re.compile(re.escape(label)))
++                    if found:
++                        boxes = found if isinstance(found, list) else [found]
++                        result = [Box(item.x, item.y, item.width, item.height, 0.9, name) for item in boxes]
++                        logger.info(f'OCR fallback found {name} as «{label}» x{len(result)}')
+                         return result
++                # The page may still be rendering right after the tab click.
++                self.sleep(1.5)
+         except Exception as error:  # noqa: BLE001 - fallback must not break callers
+             logger.debug(f'OCR button lookup for {name} failed: {error}')
+         return None
+@@ -1225,10 +1234,21 @@ class BaseWWTask(BaseTask):
+                                     click_after_delay=0.5, after_sleep=1)
+         except Exception as error:  # noqa: BLE001 - the button template misses on macOS
+             logger.info(f'team_start_challenge template missed ({error}), clicking by label')
+-            found = self.ocr_buttons('team_start_challenge', raise_if_not_found=True)
+-            if not found:
++            # 开启挑战 starts the fight, but the same screen can also show the
++            # 「当前队伍等级偏低」 warning whose 单人挑战 button only dismisses it - so
++            # click, then check that the dialog is actually gone before giving up.
++            for attempt in range(3):
++                for label in ('开启挑战', '单人挑战', '开始挑战'):
++                    found = self.ocr_buttons('team_start_challenge', labels_override=[label])
++                    if not found:
++                        continue
++                    self.click_box(found[0], after_sleep=2.5)
++                    if not self.ocr_buttons('team_start_challenge', labels_override=['开启挑战', '快速编队'],
++                                            raise_if_not_found=False):
++                        return
++                self.sleep(1.5)
++            if not self.ocr_buttons('team_start_challenge', raise_if_not_found=True):
+                 raise
+-            self.click_box(found[0], after_sleep=2)
+         self.wait_click_skip_dialog_confirm()
+ 
+     def wait_click_travel(self):
+-- 
+2.56.1
+

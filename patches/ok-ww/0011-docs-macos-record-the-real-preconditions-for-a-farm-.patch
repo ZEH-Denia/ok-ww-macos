@@ -1,0 +1,74 @@
+From 24fb662f767f4d36aab8d6a8860eeae8163faab2 Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Sun, 4 Oct 2026 19:33:46 +0800
+Subject: [PATCH 11/48] docs(macos): record the real preconditions for a farm
+ run
+
+Real-machine findings: the task needs the character inside a repeatable echo domain
+(or in front of a boss) because the open-world path aborts with 'boss not found'
+when no boss mark is on the map - that is the documented upstream behaviour. The F2
+book teleport route also has stale templates for this client version (boss_proceed
+and the book entries match nothing) and the weekly boss challenge is exhausted
+(0/3), so 'Teleport to Boss: No' plus a domain loop is the reliable path.
+
+Also documents the input gate result, the new dry-run/click-probe/capture-soak
+tools and the capture memory regression warning.
+---
+ ...77\347\224\250\350\257\264\346\230\216.md" | 26 ++++++++++++++++++-
+ 1 file changed, 25 insertions(+), 1 deletion(-)
+
+diff --git "a/docs/macos/\344\275\277\347\224\250\350\257\264\346\230\216.md" "b/docs/macos/\344\275\277\347\224\250\350\257\264\346\230\216.md"
+index cf9116d..70313e6 100644
+--- "a/docs/macos/\344\275\277\347\224\250\350\257\264\346\230\216.md"
++++ "b/docs/macos/\344\275\277\347\224\250\350\257\264\346\230\216.md"
+@@ -47,13 +47,27 @@ macOS 的自动化需要两个 TCC 权限，**授权后必须完整退出并重
+ 
+ | 参数 | 建议值 | 说明 |
+ |---|---|---|
+-| Teleport to Boss | 先选 `No`（手动站在 boss 前） | 调试期最省事；跑通后再开传送 |
++| Teleport to Boss | **`No`**（先手动站在 boss/副本里） | 见下面的「开打前必须满足的条件」 |
+ | Boss Level | 80 | 公认掉落声骸的最低档 |
+ | Echo Pickup Method | `Walk` → 不行换 `Run in Circle` → 再不行 `Yolo` | Yolo 需要 `assets/echo_model/echo.onnx`（见故障排查 6） |
+ | Switch to Healer before and after Combat | True | 减少死亡导致的流程中断 |
+ | Use Liberation | True | 提速 |
+ | Repeat Farm Count | 先设 10 | 小步验证，稳定后再调到 10000 |
+ 
++### ⚠️ 开打前必须满足的条件（2026-10-04 真机实测结论）
++
++这个任务的官方说明是「**进入副本或传送到 boss 之后再点 Start**」，实测确实如此：
++如果角色只是站在大世界空地上，任务会走「找 boss → 找不到 → 报错停止」，这是设计行为。
++推荐用**可无限刷的声骸副本**：
++
++1. 游戏内：`菜单 → 无音清剿`（或讨伐列表里可重复刷的声骸副本）→ 进入副本
++2. 回到 OK-WW 点 **Start** —— 任务会在副本里循环：开怪 → 战斗 → 吸声骸 → 重开
++3. 停止：F9，或鼠标甩到屏幕左上角
++
++**关于 `Teleport to Boss`**：它的 F2 图鉴传送流程在当前客户端版本上部分按钮模板对不上
++（`boss_proceed` 等书页元素实测 0 匹配，客户端版本比模板新），而且「战歌重奏」有每周领取上限
++（本账号实测 `0/3`，打完也不掉声骸）。所以现在保持 `No`，用副本循环最稳。
++
+ ---
+ 
+ ## 4. 自检与诊断
+@@ -69,8 +83,18 @@ cd ~/Desktop/okww-mac/ok-ww
+ # 16:9 画布标定：逐候选测锚点模板命中率，直接告诉你 macos.canvas 该用哪个
+ ../.venv/bin/python scripts/macos_doctor.py --snapshot /tmp/okww.png
+ ../.venv/bin/python tools/mac_calibration.py --image /tmp/okww.png     # 或用实时抓帧（去掉 --image）
++# 真机干跑：无界面跑真实任务 N 秒，汇总它识别/执行了什么（排查任务卡在哪一步最好用）
++../.venv/bin/python scripts/macos_dry_run.py --task FarmEchoTask --seconds 60
++# 点击链路校验：打印并校验 画布→帧→窗口point→全局point，可用光标读回自证
++../.venv/bin/python scripts/macos_click_probe.py --verify-cursor
++# 抓帧长跑：N 分钟，输出 FPS/内存/抓帧失败（内存异常增长会在这里暴露）
++../.venv/bin/python scripts/macos_capture_soak.py --minutes 10
+ ```
+ 
++> 抓帧内存已修好：旧实现每帧泄漏一整张画面（7.9 MB/帧，6 分钟涨到 2.8 GB）。
++> 现在 4800 帧后内存零增长；若以后有人改动 `ok/platform/macos/cgwindow.py`，
++> 请用 `macos_capture_soak.py` 复测。
++
+ 日志：`ok-ww/logs/ok-script.log`、`ok-ww/logs/ok-ww.log`；截图：`ok-ww/screenshots/`。
+ 
+ ### 无人值守长跑验收
+-- 
+2.56.1
+

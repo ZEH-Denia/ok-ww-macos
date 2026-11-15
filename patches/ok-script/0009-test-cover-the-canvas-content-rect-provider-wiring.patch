@@ -1,0 +1,55 @@
+From 96064159c6f59f7e71dc7dcef0425ea07e2aab3c Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Sun, 4 Oct 2026 18:23:11 +0800
+Subject: [PATCH 09/35] test: cover the canvas content-rect provider wiring
+
+---
+ tests/test_feature_canvas.py | 33 +++++++++++++++++++++++++++++++++
+ 1 file changed, 33 insertions(+)
+
+diff --git a/tests/test_feature_canvas.py b/tests/test_feature_canvas.py
+index 1e6a999..15cd123 100644
+--- a/tests/test_feature_canvas.py
++++ b/tests/test_feature_canvas.py
+@@ -122,5 +122,38 @@ class TestContentRectOffset(unittest.TestCase):
+             self.assertEqual((994, 559, 0, 0), feature_set.viewport())
+ 
+ 
++class TestContentRectProvider(unittest.TestCase):
++    """The app-level provider that feeds the capture geometry into the matcher."""
++
++    def setUp(self):
++        import ok
++        from types import SimpleNamespace
++
++        self.ok = ok
++        self.original = getattr(ok.og, 'device_manager', None)
++        self.namespace = SimpleNamespace
++        ok.og.device_manager = SimpleNamespace(capture_method=SimpleNamespace(
++            canvas_transform=None))
++
++    def tearDown(self):
++        self.ok.og.device_manager = self.original
++
++    def _set_transform(self, transform):
++        self.ok.og.device_manager.capture_method.canvas_transform = transform
++
++    def test_padded_canvas_reports_the_viewport(self):
++        self._set_transform({'mode': 'pad_16_9', 'offset_x': 65, 'offset_y': 0,
++                             'canvas_size': (994, 559), 'content_rect': VIEWPORT})
++        self.assertEqual(VIEWPORT, self.ok.current_canvas_content_rect())
++
++    def test_unpadded_frame_reports_nothing(self):
++        self._set_transform({'mode': 'none', 'offset_x': 0, 'offset_y': 0,
++                             'canvas_size': (864, 559), 'content_rect': (0, 0, 864, 559)})
++        self.assertIsNone(self.ok.current_canvas_content_rect())
++
++    def test_missing_transform_is_tolerated(self):
++        self.assertIsNone(self.ok.current_canvas_content_rect())
++
++
+ if __name__ == '__main__':
+     unittest.main()
+-- 
+2.56.1
+

@@ -1,0 +1,51 @@
+From 665206b041323803782c29686eff04bec69f89f4 Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Sun, 4 Oct 2026 23:04:54 +0800
+Subject: [PATCH 25/35] fix(macos): never keep using a window that is gone
+
+Two things made the bot sit idle while the game was running fine (measured: 200
+activation attempts with the game window right there):
+
+* when the tracked window disappeared, selection kept the old id around. The stale id
+  kept is_foreground() false for the whole session and the capture retried it, so
+  nothing ever acted. The id is now cleared as soon as the window is not found.
+* bring_to_front() only refreshed the window when the pid was missing, and a previous
+  game instance leaves a pid behind - so activation was aimed at a dead process and the
+  new window was never selected. The window is refreshed before every activation.
+---
+ ok/platform/macos/window.py | 12 ++++++++++--
+ 1 file changed, 10 insertions(+), 2 deletions(-)
+
+diff --git a/ok/platform/macos/window.py b/ok/platform/macos/window.py
+index d0429b8..dfe387c 100644
+--- a/ok/platform/macos/window.py
++++ b/ok/platform/macos/window.py
+@@ -259,6 +259,13 @@ class MacWindow:
+                 self.window_id,
+             )
+             if found is None:
++                # Keep nothing stale around: a leftover id made is_foreground() false
++                # forever (and the capture retry the same dead window), which looked
++                # exactly like "the bot does nothing".
++                if self.window_id:
++                    logger.info(f'tracked macOS window {self.window_id} is gone')
++                self.window_id = 0
++                self.hwnd = 0
+                 self.exists = False
+                 self.visible = False
+                 self.pos_valid = False
+@@ -341,8 +348,9 @@ class MacWindow:
+         return self.exists and self.visible and self.pos_valid
+ 
+     def bring_to_front(self):
+-        if not self.pid:
+-            self.do_update_window_size()
++        # Always refresh first: the tracked pid/window can be from a previous game
++        # instance, and activating a dead pid never brings the new one forward.
++        self.do_update_window_size()
+         if not self.pid:
+             return False
+         result = self.helper.run("activate", self.pid, check=False)
+-- 
+2.56.1
+

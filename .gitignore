@@ -1,0 +1,28 @@
+# ---- Python 环境 / 字节码 ----
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+
+# ---- 缓存与运行期产物（体积大、可重建，不入库）----
+cache/
+logs/
+ok-ww/configs/
+ok-ww/ok_tasks/
+ok-ww/updates/
+ok-ww/working/
+ok-ww/click_screenshots/
+ok-ww/thread_dumps.txt
+ok-ww/models/
+ok-ww/fonts/
+ok-ww/tesseract/
+ok-ww/onnxocr/
+
+# ---- 本地 git 历史备份（bundle 只留本机，不推送）----
+.git-history-backup/
+
+# ---- macOS ----
+.DS_Store
+._*

@@ -1,0 +1,1536 @@
+From 6153946a645e29ea7d6de87fd3a76a97e512b526 Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Sun, 4 Oct 2026 18:08:52 +0800
+Subject: [PATCH 04/35] chore: stop tracking the compiled macOS helper
+
+The helper is built from ok/platform/macos/native_helper.swift into cache/ on
+demand, so the binary does not belong in the repository.
+---
+ cache/macos/ok-macos-helper                   | Bin 169632 -> 0 bytes
+ .../2IGBZH9CRVPOD/AVFAudio-3TTZ982W9TUXX.pcm  | Bin 1313624 -> 0 bytes
+ .../AVFoundation-VUP58QPDV2RU.pcm             | Bin 6401976 -> 0 bytes
+ .../Accessibility-ZKLETXEDZWUJ.pcm            | Bin 261784 -> 0 bytes
+ .../2IGBZH9CRVPOD/AppKit-15BQDTAGKWFI8.pcm    | Bin 11825352 -> 0 bytes
+ .../ApplicationServices-2JSHAK64MT4E7.pcm     | Bin 1260144 -> 0 bytes
+ .../AudioToolbox-SR0ZSEDE2GD.pcm              | Bin 1775880 -> 0 bytes
+ .../2IGBZH9CRVPOD/CFNetwork-254K46YLDSI5S.pcm | Bin 340280 -> 0 bytes
+ .../2IGBZH9CRVPOD/CUPS-FIOBJDZR9ODM.pcm       | Bin 773936 -> 0 bytes
+ .../2IGBZH9CRVPOD/Carbon-1R4NVRWOG08DL.pcm    | Bin 2461224 -> 0 bytes
+ .../2IGBZH9CRVPOD/ColorSync-7O7CJZPOROXA.pcm  | Bin 162464 -> 0 bytes
+ .../2IGBZH9CRVPOD/CoreAudio-M55KJVXU5WGT.pcm  | Bin 355160 -> 0 bytes
+ .../CoreAudioTypes-1IH418RZK12KO.pcm          | Bin 249928 -> 0 bytes
+ .../2IGBZH9CRVPOD/CoreData-22F9L8B24V6I.pcm   | Bin 837296 -> 0 bytes
+ .../CoreFoundation-AT5DEQR3GF63.pcm           | Bin 1422800 -> 0 bytes
+ .../CoreGraphics-2VXIZC4074IMN.pcm            | Bin 1309864 -> 0 bytes
+ .../2IGBZH9CRVPOD/CoreImage-1IKUJTECJ4R4M.pcm | Bin 1303824 -> 0 bytes
+ .../2IGBZH9CRVPOD/CoreMIDI-1HVM0B31HX3RE.pcm  | Bin 620600 -> 0 bytes
+ .../2IGBZH9CRVPOD/CoreMedia-3V0UMVZRWC74I.pcm | Bin 1454064 -> 0 bytes
+ .../CoreServices-30WTKVUSAT5XD.pcm            | Bin 4606432 -> 0 bytes
+ .../2IGBZH9CRVPOD/CoreText-1AHDUINXVYAKU.pcm  | Bin 1012544 -> 0 bytes
+ .../CoreTransferable-16NPON5NY0DIM.pcm        | Bin 53072 -> 0 bytes
+ .../2IGBZH9CRVPOD/CoreVideo-31C9063ABTK6H.pcm | Bin 464720 -> 0 bytes
+ .../2IGBZH9CRVPOD/Darwin-2FOK4VJMGUVXI.pcm    | Bin 6053784 -> 0 bytes
+ .../DataDetection-34XPR9UW1GUYZ.pcm           | Bin 79800 -> 0 bytes
+ .../DeveloperToolsSupport-2IOPBJKCUNDLG.pcm   | Bin 37344 -> 0 bytes
+ .../DiskArbitration-36NCXCFBQ4Y9T.pcm         | Bin 142672 -> 0 bytes
+ .../2IGBZH9CRVPOD/Dispatch-1E7PBK9U36UR9.pcm  | Bin 300656 -> 0 bytes
+ .../2IGBZH9CRVPOD/Foundation-3UBHLNY5PWYV.pcm | Bin 6711384 -> 0 bytes
+ .../2IGBZH9CRVPOD/IOKit-3MKP09D40QI9Q.pcm     | Bin 3730248 -> 0 bytes
+ .../2IGBZH9CRVPOD/IOSurface-3A56ESAW2YL0G.pcm | Bin 224824 -> 0 bytes
+ .../2IGBZH9CRVPOD/ImageIO-QL8T9B3ME9Z7.pcm    | Bin 960016 -> 0 bytes
+ .../2IGBZH9CRVPOD/MachO-1K8ZVNZYTNSE9.pcm     | Bin 476360 -> 0 bytes
+ .../MediaToolbox-2T44C4WFOE3IF.pcm            | Bin 87576 -> 0 bytes
+ .../2IGBZH9CRVPOD/Metal-P6BYR5X4UK3F.pcm      | Bin 2803824 -> 0 bytes
+ .../2IGBZH9CRVPOD/OSLog-3MTAL6Y8RKHZ8.pcm     | Bin 152280 -> 0 bytes
+ .../ObjectiveC-397C6G02R6BT0.pcm              | Bin 340344 -> 0 bytes
+ .../2IGBZH9CRVPOD/OpenGL-3AEQSU04GTZ4A.pcm    | Bin 2978496 -> 0 bytes
+ .../QuartzCore-13BIPUOW0PA3J.pcm              | Bin 714216 -> 0 bytes
+ .../ScreenCaptureKit-16W3L1MGC4KGL.pcm        | Bin 443032 -> 0 bytes
+ .../2IGBZH9CRVPOD/Security-1FUDECJRBB5LV.pcm  | Bin 3205704 -> 0 bytes
+ .../2IGBZH9CRVPOD/Spatial-2OV1N2FBO5RH8.pcm   | Bin 2073632 -> 0 bytes
+ .../SwiftShims-1WSVJG4746Q51.pcm              | Bin 177440 -> 0 bytes
+ .../SwiftUICore-2Y41CQ4WPU3YW.pcm             | Bin 56440 -> 0 bytes
+ .../2IGBZH9CRVPOD/Symbols-M64IU4HNX15I.pcm    | Bin 134896 -> 0 bytes
+ .../UniformTypeIdentifiers-22MTWFRM46KLZ.pcm  | Bin 222312 -> 0 bytes
+ .../VideoToolbox-124ZL3P7G0QT2.pcm            | Bin 877768 -> 0 bytes
+ .../2IGBZH9CRVPOD/XPC-1Z19SIZ8BBUUK.pcm       | Bin 419136 -> 0 bytes
+ .../_AvailabilityInternal-3BUNHJ0W0AKAJ.pcm   | Bin 433848 -> 0 bytes
+ .../_Builtin_float-1L1O58CTK9GFM.pcm          | Bin 46616 -> 0 bytes
+ .../_Builtin_intrinsics-1L1O58CTK9GFM.pcm     | Bin 3273480 -> 0 bytes
+ .../_Builtin_inttypes-1L1O58CTK9GFM.pcm       | Bin 45688 -> 0 bytes
+ .../_Builtin_limits-1L1O58CTK9GFM.pcm         | Bin 45856 -> 0 bytes
+ .../_Builtin_stdarg-1L1O58CTK9GFM.pcm         | Bin 42368 -> 0 bytes
+ .../_Builtin_stdatomic-1L1O58CTK9GFM.pcm      | Bin 73696 -> 0 bytes
+ .../_Builtin_stdbool-1L1O58CTK9GFM.pcm        | Bin 39200 -> 0 bytes
+ .../_Builtin_stddef-1L1O58CTK9GFM.pcm         | Bin 44208 -> 0 bytes
+ .../_Builtin_stdint-1L1O58CTK9GFM.pcm         | Bin 45080 -> 0 bytes
+ .../_Builtin_tgmath-1L1O58CTK9GFM.pcm         | Bin 45632 -> 0 bytes
+ .../_DarwinFoundation1-3BUNHJ0W0AKAJ.pcm      | Bin 468256 -> 0 bytes
+ .../_DarwinFoundation2-3PUA8QSROK03B.pcm      | Bin 487952 -> 0 bytes
+ .../_DarwinFoundation3-250EQ735R94IP.pcm      | Bin 636288 -> 0 bytes
+ .../_SwiftConcurrencyShims-1WSVJG4746Q51.pcm  | Bin 39528 -> 0 bytes
+ .../2IGBZH9CRVPOD/launch-2MIINEKWBS5N8.pcm    | Bin 99672 -> 0 bytes
+ .../2IGBZH9CRVPOD/libDER-4F60T3W07M6O.pcm     | Bin 56936 -> 0 bytes
+ .../2IGBZH9CRVPOD/libkern-3NU7KOXLO3OC0.pcm   | Bin 75376 -> 0 bytes
+ .../2IGBZH9CRVPOD/os-1N0JTG98QGNJ6.pcm        | Bin 168224 -> 0 bytes
+ .../2IGBZH9CRVPOD/os_object-1N0JTG98QGNJ6.pcm | Bin 61944 -> 0 bytes
+ .../os_workgroup-1N0JTG98QGNJ6.pcm            | Bin 94008 -> 0 bytes
+ .../2IGBZH9CRVPOD/ptrauth-1L1O58CTK9GFM.pcm   | Bin 51384 -> 0 bytes
+ .../2IGBZH9CRVPOD/ptrcheck-1L1O58CTK9GFM.pcm  | Bin 44520 -> 0 bytes
+ .../2IGBZH9CRVPOD/simd-3QPFEGJPHQ8AW.pcm      | Bin 3958424 -> 0 bytes
+ .../2IGBZH9CRVPOD/string_h-2IPUJ4ULX54T7.pcm  | Bin 45136 -> 0 bytes
+ .../2IGBZH9CRVPOD/sys_types-3PUA8QSROK03B.pcm | Bin 44920 -> 0 bytes
+ .../3SQCXEGQ1HIZB/AVFAudio-3TTZ982W9TUXX.pcm  | Bin 1313760 -> 0 bytes
+ .../AVFoundation-VUP58QPDV2RU.pcm             | Bin 6403144 -> 0 bytes
+ .../Accessibility-ZKLETXEDZWUJ.pcm            | Bin 258920 -> 0 bytes
+ .../3SQCXEGQ1HIZB/AppKit-15BQDTAGKWFI8.pcm    | Bin 10916056 -> 0 bytes
+ .../ApplicationServices-2JSHAK64MT4E7.pcm     | Bin 1237616 -> 0 bytes
+ .../AudioToolbox-SR0ZSEDE2GD.pcm              | Bin 1775992 -> 0 bytes
+ .../3SQCXEGQ1HIZB/CFNetwork-254K46YLDSI5S.pcm | Bin 324816 -> 0 bytes
+ .../3SQCXEGQ1HIZB/CUPS-FIOBJDZR9ODM.pcm       | Bin 757488 -> 0 bytes
+ .../3SQCXEGQ1HIZB/Carbon-1R4NVRWOG08DL.pcm    | Bin 2461336 -> 0 bytes
+ .../3SQCXEGQ1HIZB/ColorSync-7O7CJZPOROXA.pcm  | Bin 161160 -> 0 bytes
+ .../3SQCXEGQ1HIZB/CoreAudio-M55KJVXU5WGT.pcm  | Bin 351984 -> 0 bytes
+ .../CoreAudioTypes-1IH418RZK12KO.pcm          | Bin 249936 -> 0 bytes
+ .../3SQCXEGQ1HIZB/CoreData-22F9L8B24V6I.pcm   | Bin 814344 -> 0 bytes
+ .../CoreFoundation-AT5DEQR3GF63.pcm           | Bin 1395064 -> 0 bytes
+ .../CoreGraphics-2VXIZC4074IMN.pcm            | Bin 1272328 -> 0 bytes
+ .../3SQCXEGQ1HIZB/CoreImage-1IKUJTECJ4R4M.pcm | Bin 1275360 -> 0 bytes
+ .../3SQCXEGQ1HIZB/CoreMIDI-1HVM0B31HX3RE.pcm  | Bin 620720 -> 0 bytes
+ .../3SQCXEGQ1HIZB/CoreMedia-3V0UMVZRWC74I.pcm | Bin 1454184 -> 0 bytes
+ .../CoreServices-30WTKVUSAT5XD.pcm            | Bin 4509640 -> 0 bytes
+ .../3SQCXEGQ1HIZB/CoreText-1AHDUINXVYAKU.pcm  | Bin 996400 -> 0 bytes
+ .../CoreTransferable-16NPON5NY0DIM.pcm        | Bin 53192 -> 0 bytes
+ .../3SQCXEGQ1HIZB/CoreVideo-31C9063ABTK6H.pcm | Bin 443704 -> 0 bytes
+ .../3SQCXEGQ1HIZB/Darwin-2FOK4VJMGUVXI.pcm    | Bin 6021696 -> 0 bytes
+ .../DataDetection-34XPR9UW1GUYZ.pcm           | Bin 79568 -> 0 bytes
+ .../DeveloperToolsSupport-2IOPBJKCUNDLG.pcm   | Bin 37456 -> 0 bytes
+ .../DiskArbitration-36NCXCFBQ4Y9T.pcm         | Bin 139336 -> 0 bytes
+ .../3SQCXEGQ1HIZB/Dispatch-1E7PBK9U36UR9.pcm  | Bin 295576 -> 0 bytes
+ .../3SQCXEGQ1HIZB/Foundation-3UBHLNY5PWYV.pcm | Bin 6566344 -> 0 bytes
+ .../3SQCXEGQ1HIZB/IOKit-3MKP09D40QI9Q.pcm     | Bin 3722048 -> 0 bytes
+ .../3SQCXEGQ1HIZB/IOSurface-3A56ESAW2YL0G.pcm | Bin 220688 -> 0 bytes
+ .../3SQCXEGQ1HIZB/ImageIO-QL8T9B3ME9Z7.pcm    | Bin 928792 -> 0 bytes
+ .../3SQCXEGQ1HIZB/MachO-1K8ZVNZYTNSE9.pcm     | Bin 469384 -> 0 bytes
+ .../MediaToolbox-2T44C4WFOE3IF.pcm            | Bin 87688 -> 0 bytes
+ .../3SQCXEGQ1HIZB/Metal-P6BYR5X4UK3F.pcm      | Bin 2733392 -> 0 bytes
+ .../3SQCXEGQ1HIZB/OSLog-3MTAL6Y8RKHZ8.pcm     | Bin 149328 -> 0 bytes
+ .../ObjectiveC-397C6G02R6BT0.pcm              | Bin 333376 -> 0 bytes
+ .../3SQCXEGQ1HIZB/OpenGL-3AEQSU04GTZ4A.pcm    | Bin 2770904 -> 0 bytes
+ .../QuartzCore-13BIPUOW0PA3J.pcm              | Bin 703280 -> 0 bytes
+ .../ScreenCaptureKit-16W3L1MGC4KGL.pcm        | Bin 443344 -> 0 bytes
+ .../3SQCXEGQ1HIZB/Security-1FUDECJRBB5LV.pcm  | Bin 3120888 -> 0 bytes
+ .../3SQCXEGQ1HIZB/Spatial-2OV1N2FBO5RH8.pcm   | Bin 2012504 -> 0 bytes
+ .../SwiftShims-1WSVJG4746Q51.pcm              | Bin 177560 -> 0 bytes
+ .../SwiftUICore-2Y41CQ4WPU3YW.pcm             | Bin 56552 -> 0 bytes
+ .../3SQCXEGQ1HIZB/Symbols-M64IU4HNX15I.pcm    | Bin 133720 -> 0 bytes
+ .../UniformTypeIdentifiers-22MTWFRM46KLZ.pcm  | Bin 222176 -> 0 bytes
+ .../VideoToolbox-124ZL3P7G0QT2.pcm            | Bin 877880 -> 0 bytes
+ .../3SQCXEGQ1HIZB/XPC-1Z19SIZ8BBUUK.pcm       | Bin 411608 -> 0 bytes
+ .../_AvailabilityInternal-3BUNHJ0W0AKAJ.pcm   | Bin 433968 -> 0 bytes
+ .../_Builtin_float-1L1O58CTK9GFM.pcm          | Bin 46736 -> 0 bytes
+ .../_Builtin_intrinsics-1L1O58CTK9GFM.pcm     | Bin 3273592 -> 0 bytes
+ .../_Builtin_inttypes-1L1O58CTK9GFM.pcm       | Bin 45808 -> 0 bytes
+ .../_Builtin_limits-1L1O58CTK9GFM.pcm         | Bin 45968 -> 0 bytes
+ .../_Builtin_stdarg-1L1O58CTK9GFM.pcm         | Bin 42488 -> 0 bytes
+ .../_Builtin_stdatomic-1L1O58CTK9GFM.pcm      | Bin 73808 -> 0 bytes
+ .../_Builtin_stdbool-1L1O58CTK9GFM.pcm        | Bin 39312 -> 0 bytes
+ .../_Builtin_stddef-1L1O58CTK9GFM.pcm         | Bin 44320 -> 0 bytes
+ .../_Builtin_stdint-1L1O58CTK9GFM.pcm         | Bin 45192 -> 0 bytes
+ .../_Builtin_tgmath-1L1O58CTK9GFM.pcm         | Bin 45744 -> 0 bytes
+ .../_DarwinFoundation1-3BUNHJ0W0AKAJ.pcm      | Bin 467016 -> 0 bytes
+ .../_DarwinFoundation2-3PUA8QSROK03B.pcm      | Bin 486472 -> 0 bytes
+ .../_DarwinFoundation3-250EQ735R94IP.pcm      | Bin 629176 -> 0 bytes
+ .../_SwiftConcurrencyShims-1WSVJG4746Q51.pcm  | Bin 39648 -> 0 bytes
+ .../3SQCXEGQ1HIZB/launch-2MIINEKWBS5N8.pcm    | Bin 98368 -> 0 bytes
+ .../3SQCXEGQ1HIZB/libDER-4F60T3W07M6O.pcm     | Bin 57056 -> 0 bytes
+ .../3SQCXEGQ1HIZB/libkern-3NU7KOXLO3OC0.pcm   | Bin 75344 -> 0 bytes
+ .../3SQCXEGQ1HIZB/os-1N0JTG98QGNJ6.pcm        | Bin 166000 -> 0 bytes
+ .../3SQCXEGQ1HIZB/os_object-1N0JTG98QGNJ6.pcm | Bin 61992 -> 0 bytes
+ .../os_workgroup-1N0JTG98QGNJ6.pcm            | Bin 93600 -> 0 bytes
+ .../3SQCXEGQ1HIZB/ptrauth-1L1O58CTK9GFM.pcm   | Bin 51496 -> 0 bytes
+ .../3SQCXEGQ1HIZB/ptrcheck-1L1O58CTK9GFM.pcm  | Bin 44640 -> 0 bytes
+ .../3SQCXEGQ1HIZB/simd-3QPFEGJPHQ8AW.pcm      | Bin 3957488 -> 0 bytes
+ .../3SQCXEGQ1HIZB/string_h-2IPUJ4ULX54T7.pcm  | Bin 45256 -> 0 bytes
+ .../3SQCXEGQ1HIZB/sys_types-3PUA8QSROK03B.pcm | Bin 45040 -> 0 bytes
+ .../AVFAudio-ULIMDC58TFLA.swiftmodule         | Bin 122884 -> 0 bytes
+ .../AVFoundation-29UZK31VTCKCY.swiftmodule    | Bin 430312 -> 0 bytes
+ .../Accessibility-1NWFBKCQMTDLC.swiftmodule   | Bin 152076 -> 0 bytes
+ .../AppKit-1PA8FVRH98Y4L.swiftmodule          | Bin 821696 -> 0 bytes
+ .../AudioToolbox-2NXWS2JITD9RL.swiftmodule    | Bin 21748 -> 0 bytes
+ .../ColorSync-1QLXGTD5IK3HO.swiftmodule       | Bin 42652 -> 0 bytes
+ .../Combine-2NL6DX0JUKUVJ.swiftmodule         | Bin 491704 -> 0 bytes
+ .../CoreAudio-3QYPSVUFJMSZ4.swiftmodule       | Bin 123768 -> 0 bytes
+ .../CoreData-11UVO5XYHVC57.swiftmodule        | Bin 157856 -> 0 bytes
+ .../CoreFoundation-2766Q714L84OP.swiftmodule  | Bin 179648 -> 0 bytes
+ .../CoreGraphics-12U916BH9UI18.swiftmodule    | Bin 343792 -> 0 bytes
+ .../CoreImage-E0XTR1QOQPZA.swiftmodule        | Bin 21928 -> 0 bytes
+ .../CoreMIDI-2HKU3O9L9ADEV.swiftmodule        | Bin 70940 -> 0 bytes
+ .../CoreMedia-203DLU4DZGCB0.swiftmodule       | Bin 581680 -> 0 bytes
+ .../CoreText-2GK6QV3S96HEI.swiftmodule        | Bin 43792 -> 0 bytes
+ ...CoreTransferable-3K9XKJBW8S6R4.swiftmodule | Bin 80544 -> 0 bytes
+ .../CoreVideo-3PSUKY2IOH4VU.swiftmodule       | Bin 333084 -> 0 bytes
+ .../Darwin-1025YOHDCMGBI.swiftmodule          | Bin 77840 -> 0 bytes
+ .../DataDetection-3L7LAVHVH57SM.swiftmodule   | Bin 69244 -> 0 bytes
+ ...loperToolsSupport-N7O52YTJR8H4.swiftmodule | Bin 47436 -> 0 bytes
+ .../Dispatch-17Q2ZGQNNFMU0.swiftmodule        | Bin 210412 -> 0 bytes
+ .../Foundation-1BD5MT57XDLML.swiftmodule      | Bin 4084164 -> 0 bytes
+ .../IOKit-39F3J32IYKLOX.swiftmodule           | Bin 30468 -> 0 bytes
+ .../ImageIO-1CHMDEBRJ09XP.swiftmodule         | Bin 26708 -> 0 bytes
+ .../ApplicationServices-2JSHAK64MT4E7.pcm     | Bin 1260112 -> 0 bytes
+ .../JGUJRRG1ZQ57/AudioToolbox-SR0ZSEDE2GD.pcm | Bin 1797944 -> 0 bytes
+ .../JGUJRRG1ZQ57/CFNetwork-254K46YLDSI5S.pcm  | Bin 340248 -> 0 bytes
+ .../JGUJRRG1ZQ57/CUPS-FIOBJDZR9ODM.pcm        | Bin 773896 -> 0 bytes
+ .../JGUJRRG1ZQ57/Carbon-1R4NVRWOG08DL.pcm     | Bin 2484232 -> 0 bytes
+ .../JGUJRRG1ZQ57/ColorSync-7O7CJZPOROXA.pcm   | Bin 162440 -> 0 bytes
+ .../JGUJRRG1ZQ57/CoreAudio-M55KJVXU5WGT.pcm   | Bin 355136 -> 0 bytes
+ .../CoreAudioTypes-1IH418RZK12KO.pcm          | Bin 249896 -> 0 bytes
+ .../CoreFoundation-AT5DEQR3GF63.pcm           | Bin 1422744 -> 0 bytes
+ .../CoreGraphics-2VXIZC4074IMN.pcm            | Bin 1309824 -> 0 bytes
+ .../JGUJRRG1ZQ57/CoreMIDI-1HVM0B31HX3RE.pcm   | Bin 629096 -> 0 bytes
+ .../JGUJRRG1ZQ57/CoreMedia-3V0UMVZRWC74I.pcm  | Bin 1489376 -> 0 bytes
+ .../CoreServices-30WTKVUSAT5XD.pcm            | Bin 4606384 -> 0 bytes
+ .../JGUJRRG1ZQ57/CoreText-1AHDUINXVYAKU.pcm   | Bin 1012520 -> 0 bytes
+ .../CoreTransferable-16NPON5NY0DIM.pcm        | Bin 53056 -> 0 bytes
+ .../JGUJRRG1ZQ57/CoreVideo-31C9063ABTK6H.pcm  | Bin 464672 -> 0 bytes
+ .../JGUJRRG1ZQ57/Darwin-2FOK4VJMGUVXI.pcm     | Bin 6053744 -> 0 bytes
+ .../DataDetection-34XPR9UW1GUYZ.pcm           | Bin 79784 -> 0 bytes
+ .../DiskArbitration-36NCXCFBQ4Y9T.pcm         | Bin 142640 -> 0 bytes
+ .../JGUJRRG1ZQ57/Dispatch-1E7PBK9U36UR9.pcm   | Bin 300616 -> 0 bytes
+ .../JGUJRRG1ZQ57/Foundation-3UBHLNY5PWYV.pcm  | Bin 6711328 -> 0 bytes
+ .../JGUJRRG1ZQ57/IOKit-3MKP09D40QI9Q.pcm      | Bin 3730216 -> 0 bytes
+ .../JGUJRRG1ZQ57/IOSurface-3A56ESAW2YL0G.pcm  | Bin 224784 -> 0 bytes
+ .../JGUJRRG1ZQ57/ImageIO-QL8T9B3ME9Z7.pcm     | Bin 959976 -> 0 bytes
+ .../JGUJRRG1ZQ57/MachO-1K8ZVNZYTNSE9.pcm      | Bin 476328 -> 0 bytes
+ .../MediaToolbox-2T44C4WFOE3IF.pcm            | Bin 87880 -> 0 bytes
+ .../JGUJRRG1ZQ57/Metal-P6BYR5X4UK3F.pcm       | Bin 2803792 -> 0 bytes
+ .../JGUJRRG1ZQ57/ObjectiveC-397C6G02R6BT0.pcm | Bin 340296 -> 0 bytes
+ .../JGUJRRG1ZQ57/OpenGL-3AEQSU04GTZ4A.pcm     | Bin 2978472 -> 0 bytes
+ .../JGUJRRG1ZQ57/Security-1FUDECJRBB5LV.pcm   | Bin 3205664 -> 0 bytes
+ .../JGUJRRG1ZQ57/SwiftShims-1WSVJG4746Q51.pcm | Bin 177424 -> 0 bytes
+ .../UniformTypeIdentifiers-22MTWFRM46KLZ.pcm  | Bin 222288 -> 0 bytes
+ .../VideoToolbox-124ZL3P7G0QT2.pcm            | Bin 895840 -> 0 bytes
+ .../JGUJRRG1ZQ57/XPC-1Z19SIZ8BBUUK.pcm        | Bin 419096 -> 0 bytes
+ .../_AvailabilityInternal-3BUNHJ0W0AKAJ.pcm   | Bin 433832 -> 0 bytes
+ .../_Builtin_float-1L1O58CTK9GFM.pcm          | Bin 46600 -> 0 bytes
+ .../_Builtin_intrinsics-1L1O58CTK9GFM.pcm     | Bin 3273456 -> 0 bytes
+ .../_Builtin_inttypes-1L1O58CTK9GFM.pcm       | Bin 45672 -> 0 bytes
+ .../_Builtin_limits-1L1O58CTK9GFM.pcm         | Bin 45832 -> 0 bytes
+ .../_Builtin_stdarg-1L1O58CTK9GFM.pcm         | Bin 42352 -> 0 bytes
+ .../_Builtin_stdbool-1L1O58CTK9GFM.pcm        | Bin 39184 -> 0 bytes
+ .../_Builtin_stddef-1L1O58CTK9GFM.pcm         | Bin 44184 -> 0 bytes
+ .../_Builtin_stdint-1L1O58CTK9GFM.pcm         | Bin 45056 -> 0 bytes
+ .../_Builtin_tgmath-1L1O58CTK9GFM.pcm         | Bin 45608 -> 0 bytes
+ .../_DarwinFoundation1-3BUNHJ0W0AKAJ.pcm      | Bin 468232 -> 0 bytes
+ .../_DarwinFoundation2-3PUA8QSROK03B.pcm      | Bin 487928 -> 0 bytes
+ .../_DarwinFoundation3-250EQ735R94IP.pcm      | Bin 636256 -> 0 bytes
+ .../_SwiftConcurrencyShims-1WSVJG4746Q51.pcm  | Bin 39512 -> 0 bytes
+ .../JGUJRRG1ZQ57/launch-2MIINEKWBS5N8.pcm     | Bin 99648 -> 0 bytes
+ .../JGUJRRG1ZQ57/libDER-4F60T3W07M6O.pcm      | Bin 56904 -> 0 bytes
+ .../JGUJRRG1ZQ57/libkern-3NU7KOXLO3OC0.pcm    | Bin 75344 -> 0 bytes
+ .../JGUJRRG1ZQ57/os_object-1N0JTG98QGNJ6.pcm  | Bin 61920 -> 0 bytes
+ .../os_workgroup-1N0JTG98QGNJ6.pcm            | Bin 93968 -> 0 bytes
+ .../JGUJRRG1ZQ57/ptrauth-1L1O58CTK9GFM.pcm    | Bin 51360 -> 0 bytes
+ .../JGUJRRG1ZQ57/ptrcheck-1L1O58CTK9GFM.pcm   | Bin 44504 -> 0 bytes
+ .../JGUJRRG1ZQ57/simd-3QPFEGJPHQ8AW.pcm       | Bin 3958384 -> 0 bytes
+ .../JGUJRRG1ZQ57/string_h-2IPUJ4ULX54T7.pcm   | Bin 45120 -> 0 bytes
+ .../JGUJRRG1ZQ57/sys_types-3PUA8QSROK03B.pcm  | Bin 44904 -> 0 bytes
+ .../MediaToolbox-128414NH8EQFB.swiftmodule    | Bin 22784 -> 0 bytes
+ .../Metal-2RZHZEH7DOOI5.swiftmodule           | Bin 183304 -> 0 bytes
+ .../OSLog-9P98V94T2OIG.swiftmodule            | Bin 45828 -> 0 bytes
+ .../ObjectiveC-23IFVPYGAQUWL.swiftmodule      | Bin 51172 -> 0 bytes
+ .../Observation-2OCQYYZH5LAY1.swiftmodule     | Bin 41520 -> 0 bytes
+ .../QuartzCore-16LRLBR91GQOT.swiftmodule      | Bin 29620 -> 0 bytes
+ ...ScreenCaptureKit-1XJV7DGEL7PLD.swiftmodule | Bin 32512 -> 0 bytes
+ .../Spatial-2WOZMQT6JO2FR.swiftmodule         | Bin 1313736 -> 0 bytes
+ .../Swift-1YTHW9Q29VREM.swiftmodule           | Bin 15599500 -> 0 bytes
+ .../SwiftUICore-2N4BVJUP4YFQX.swiftmodule     | Bin 4337564 -> 0 bytes
+ .../Symbols-1Z1CQ9QG1GBJM.swiftmodule         | Bin 73424 -> 0 bytes
+ .../Synchronization-2YNNUMJOPWS2T.swiftmodule | Bin 587168 -> 0 bytes
+ .../System-3U4NXKP27Z7VF.swiftmodule          | Bin 598672 -> 0 bytes
+ ...mTypeIdentifiers-1T7GLV112PWDO.swiftmodule | Bin 75028 -> 0 bytes
+ .../VideoToolbox-12KD00KJEDMO9.swiftmodule    | Bin 75848 -> 0 bytes
+ .../XPC-3IRNJKOFHQ3KL.swiftmodule             | Bin 138404 -> 0 bytes
+ .../_Builtin_float-28ISFJMKJF1XB.swiftmodule  | Bin 24064 -> 0 bytes
+ .../_Concurrency-P6J3YP7SDNKQ.swiftmodule     | Bin 792828 -> 0 bytes
+ ...DarwinFoundation1-I81IGTE1SDVK.swiftmodule | Bin 92700 -> 0 bytes
+ ...arwinFoundation2-1549YIADVQAUL.swiftmodule | Bin 23696 -> 0 bytes
+ ...arwinFoundation3-2Q0MRXPB85FOM.swiftmodule | Bin 21004 -> 0 bytes
+ ...StringProcessing-3GBAWZJTRD34P.swiftmodule | Bin 84496 -> 0 bytes
+ .../swift-module-cache/modules.timestamp      |   0
+ .../os-3K0OGW6A0XV81.swiftmodule              | Bin 655364 -> 0 bytes
+ .../simd-2RL2JT9411JWE.swiftmodule            | Bin 1060520 -> 0 bytes
+ 254 files changed, 0 insertions(+), 0 deletions(-)
+ delete mode 100755 cache/macos/ok-macos-helper
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/AVFAudio-3TTZ982W9TUXX.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/AVFoundation-VUP58QPDV2RU.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/Accessibility-ZKLETXEDZWUJ.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/AppKit-15BQDTAGKWFI8.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/ApplicationServices-2JSHAK64MT4E7.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/AudioToolbox-SR0ZSEDE2GD.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/CFNetwork-254K46YLDSI5S.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/CUPS-FIOBJDZR9ODM.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/Carbon-1R4NVRWOG08DL.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/ColorSync-7O7CJZPOROXA.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/CoreAudio-M55KJVXU5WGT.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/CoreAudioTypes-1IH418RZK12KO.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/CoreData-22F9L8B24V6I.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/CoreFoundation-AT5DEQR3GF63.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/CoreGraphics-2VXIZC4074IMN.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/CoreImage-1IKUJTECJ4R4M.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/CoreMIDI-1HVM0B31HX3RE.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/CoreMedia-3V0UMVZRWC74I.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/CoreServices-30WTKVUSAT5XD.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/CoreText-1AHDUINXVYAKU.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/CoreTransferable-16NPON5NY0DIM.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/CoreVideo-31C9063ABTK6H.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/Darwin-2FOK4VJMGUVXI.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/DataDetection-34XPR9UW1GUYZ.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/DeveloperToolsSupport-2IOPBJKCUNDLG.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/DiskArbitration-36NCXCFBQ4Y9T.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/Dispatch-1E7PBK9U36UR9.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/Foundation-3UBHLNY5PWYV.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/IOKit-3MKP09D40QI9Q.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/IOSurface-3A56ESAW2YL0G.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/ImageIO-QL8T9B3ME9Z7.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/MachO-1K8ZVNZYTNSE9.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/MediaToolbox-2T44C4WFOE3IF.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/Metal-P6BYR5X4UK3F.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/OSLog-3MTAL6Y8RKHZ8.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/ObjectiveC-397C6G02R6BT0.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/OpenGL-3AEQSU04GTZ4A.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/QuartzCore-13BIPUOW0PA3J.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/ScreenCaptureKit-16W3L1MGC4KGL.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/Security-1FUDECJRBB5LV.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/Spatial-2OV1N2FBO5RH8.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/SwiftShims-1WSVJG4746Q51.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/SwiftUICore-2Y41CQ4WPU3YW.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/Symbols-M64IU4HNX15I.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/UniformTypeIdentifiers-22MTWFRM46KLZ.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/VideoToolbox-124ZL3P7G0QT2.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/XPC-1Z19SIZ8BBUUK.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/_AvailabilityInternal-3BUNHJ0W0AKAJ.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/_Builtin_float-1L1O58CTK9GFM.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/_Builtin_intrinsics-1L1O58CTK9GFM.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/_Builtin_inttypes-1L1O58CTK9GFM.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/_Builtin_limits-1L1O58CTK9GFM.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/_Builtin_stdarg-1L1O58CTK9GFM.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/_Builtin_stdatomic-1L1O58CTK9GFM.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/_Builtin_stdbool-1L1O58CTK9GFM.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/_Builtin_stddef-1L1O58CTK9GFM.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/_Builtin_stdint-1L1O58CTK9GFM.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/_Builtin_tgmath-1L1O58CTK9GFM.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/_DarwinFoundation1-3BUNHJ0W0AKAJ.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/_DarwinFoundation2-3PUA8QSROK03B.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/_DarwinFoundation3-250EQ735R94IP.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/_SwiftConcurrencyShims-1WSVJG4746Q51.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/launch-2MIINEKWBS5N8.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/libDER-4F60T3W07M6O.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/libkern-3NU7KOXLO3OC0.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/os-1N0JTG98QGNJ6.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/os_object-1N0JTG98QGNJ6.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/os_workgroup-1N0JTG98QGNJ6.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/ptrauth-1L1O58CTK9GFM.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/ptrcheck-1L1O58CTK9GFM.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/simd-3QPFEGJPHQ8AW.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/string_h-2IPUJ4ULX54T7.pcm
+ delete mode 100644 cache/macos/swift-module-cache/2IGBZH9CRVPOD/sys_types-3PUA8QSROK03B.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/AVFAudio-3TTZ982W9TUXX.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/AVFoundation-VUP58QPDV2RU.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/Accessibility-ZKLETXEDZWUJ.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/AppKit-15BQDTAGKWFI8.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/ApplicationServices-2JSHAK64MT4E7.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/AudioToolbox-SR0ZSEDE2GD.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/CFNetwork-254K46YLDSI5S.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/CUPS-FIOBJDZR9ODM.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/Carbon-1R4NVRWOG08DL.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/ColorSync-7O7CJZPOROXA.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/CoreAudio-M55KJVXU5WGT.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/CoreAudioTypes-1IH418RZK12KO.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/CoreData-22F9L8B24V6I.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/CoreFoundation-AT5DEQR3GF63.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/CoreGraphics-2VXIZC4074IMN.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/CoreImage-1IKUJTECJ4R4M.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/CoreMIDI-1HVM0B31HX3RE.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/CoreMedia-3V0UMVZRWC74I.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/CoreServices-30WTKVUSAT5XD.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/CoreText-1AHDUINXVYAKU.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/CoreTransferable-16NPON5NY0DIM.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/CoreVideo-31C9063ABTK6H.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/Darwin-2FOK4VJMGUVXI.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/DataDetection-34XPR9UW1GUYZ.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/DeveloperToolsSupport-2IOPBJKCUNDLG.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/DiskArbitration-36NCXCFBQ4Y9T.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/Dispatch-1E7PBK9U36UR9.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/Foundation-3UBHLNY5PWYV.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/IOKit-3MKP09D40QI9Q.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/IOSurface-3A56ESAW2YL0G.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/ImageIO-QL8T9B3ME9Z7.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/MachO-1K8ZVNZYTNSE9.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/MediaToolbox-2T44C4WFOE3IF.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/Metal-P6BYR5X4UK3F.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/OSLog-3MTAL6Y8RKHZ8.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/ObjectiveC-397C6G02R6BT0.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/OpenGL-3AEQSU04GTZ4A.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/QuartzCore-13BIPUOW0PA3J.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/ScreenCaptureKit-16W3L1MGC4KGL.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/Security-1FUDECJRBB5LV.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/Spatial-2OV1N2FBO5RH8.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/SwiftShims-1WSVJG4746Q51.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/SwiftUICore-2Y41CQ4WPU3YW.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/Symbols-M64IU4HNX15I.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/UniformTypeIdentifiers-22MTWFRM46KLZ.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/VideoToolbox-124ZL3P7G0QT2.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/XPC-1Z19SIZ8BBUUK.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/_AvailabilityInternal-3BUNHJ0W0AKAJ.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/_Builtin_float-1L1O58CTK9GFM.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/_Builtin_intrinsics-1L1O58CTK9GFM.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/_Builtin_inttypes-1L1O58CTK9GFM.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/_Builtin_limits-1L1O58CTK9GFM.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/_Builtin_stdarg-1L1O58CTK9GFM.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/_Builtin_stdatomic-1L1O58CTK9GFM.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/_Builtin_stdbool-1L1O58CTK9GFM.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/_Builtin_stddef-1L1O58CTK9GFM.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/_Builtin_stdint-1L1O58CTK9GFM.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/_Builtin_tgmath-1L1O58CTK9GFM.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/_DarwinFoundation1-3BUNHJ0W0AKAJ.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/_DarwinFoundation2-3PUA8QSROK03B.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/_DarwinFoundation3-250EQ735R94IP.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/_SwiftConcurrencyShims-1WSVJG4746Q51.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/launch-2MIINEKWBS5N8.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/libDER-4F60T3W07M6O.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/libkern-3NU7KOXLO3OC0.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/os-1N0JTG98QGNJ6.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/os_object-1N0JTG98QGNJ6.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/os_workgroup-1N0JTG98QGNJ6.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/ptrauth-1L1O58CTK9GFM.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/ptrcheck-1L1O58CTK9GFM.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/simd-3QPFEGJPHQ8AW.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/string_h-2IPUJ4ULX54T7.pcm
+ delete mode 100644 cache/macos/swift-module-cache/3SQCXEGQ1HIZB/sys_types-3PUA8QSROK03B.pcm
+ delete mode 100644 cache/macos/swift-module-cache/AVFAudio-ULIMDC58TFLA.swiftmodule
+ delete mode 100644 cache/macos/swift-module-cache/AVFoundation-29UZK31VTCKCY.swiftmodule
+ delete mode 100644 cache/macos/swift-module-cache/Accessibility-1NWFBKCQMTDLC.swiftmodule
+ delete mode 100644 cache/macos/swift-module-cache/AppKit-1PA8FVRH98Y4L.swiftmodule
+ delete mode 100644 cache/macos/swift-module-cache/AudioToolbox-2NXWS2JITD9RL.swiftmodule
+ delete mode 100644 cache/macos/swift-module-cache/ColorSync-1QLXGTD5IK3HO.swiftmodule
+ delete mode 100644 cache/macos/swift-module-cache/Combine-2NL6DX0JUKUVJ.swiftmodule
+ delete mode 100644 cache/macos/swift-module-cache/CoreAudio-3QYPSVUFJMSZ4.swiftmodule
+ delete mode 100644 cache/macos/swift-module-cache/CoreData-11UVO5XYHVC57.swiftmodule
+ delete mode 100644 cache/macos/swift-module-cache/CoreFoundation-2766Q714L84OP.swiftmodule
+ delete mode 100644 cache/macos/swift-module-cache/CoreGraphics-12U916BH9UI18.swiftmodule
+ delete mode 100644 cache/macos/swift-module-cache/CoreImage-E0XTR1QOQPZA.swiftmodule
+ delete mode 100644 cache/macos/swift-module-cache/CoreMIDI-2HKU3O9L9ADEV.swiftmodule
+ delete mode 100644 cache/macos/swift-module-cache/CoreMedia-203DLU4DZGCB0.swiftmodule
+ delete mode 100644 cache/macos/swift-module-cache/CoreText-2GK6QV3S96HEI.swiftmodule
+ delete mode 100644 cache/macos/swift-module-cache/CoreTransferable-3K9XKJBW8S6R4.swiftmodule
+ delete mode 100644 cache/macos/swift-module-cache/CoreVideo-3PSUKY2IOH4VU.swiftmodule
+ delete mode 100644 cache/macos/swift-module-cache/Darwin-1025YOHDCMGBI.swiftmodule
+ delete mode 100644 cache/macos/swift-module-cache/DataDetection-3L7LAVHVH57SM.swiftmodule
+ delete mode 100644 cache/macos/swift-module-cache/DeveloperToolsSupport-N7O52YTJR8H4.swiftmodule
+ delete mode 100644 cache/macos/swift-module-cache/Dispatch-17Q2ZGQNNFMU0.swiftmodule
+ delete mode 100644 cache/macos/swift-module-cache/Foundation-1BD5MT57XDLML.swiftmodule
+ delete mode 100644 cache/macos/swift-module-cache/IOKit-39F3J32IYKLOX.swiftmodule
+ delete mode 100644 cache/macos/swift-module-cache/ImageIO-1CHMDEBRJ09XP.swiftmodule
+ delete mode 100644 cache/macos/swift-module-cache/JGUJRRG1ZQ57/ApplicationServices-2JSHAK64MT4E7.pcm
+ delete mode 100644 cache/macos/swift-module-cache/JGUJRRG1ZQ57/AudioToolbox-SR0ZSEDE2GD.pcm
+ delete mode 100644 cache/macos/swift-module-cache/JGUJRRG1ZQ57/CFNetwork-254K46YLDSI5S.pcm
+ delete mode 100644 cache/macos/swift-module-cache/JGUJRRG1ZQ57/CUPS-FIOBJDZR9ODM.pcm
+ delete mode 100644 cache/macos/swift-module-cache/JGUJRRG1ZQ57/Carbon-1R4NVRWOG08DL.pcm
+ delete mode 100644 cache/macos/swift-module-cache/JGUJRRG1ZQ57/ColorSync-7O7CJZPOROXA.pcm
+ delete mode 100644 cache/macos/swift-module-cache/JGUJRRG1ZQ57/CoreAudio-M55KJVXU5WGT.pcm
+ delete mode 100644 cache/macos/swift-module-cache/JGUJRRG1ZQ57/CoreAudioTypes-1IH418RZK12KO.pcm
+ delete mode 100644 cache/macos/swift-module-cache/JGUJRRG1ZQ57/CoreFoundation-AT5DEQR3GF63.pcm
+ delete mode 100644 cache/macos/swift-module-cache/JGUJRRG1ZQ57/CoreGraphics-2VXIZC4074IMN.pcm
+ delete mode 100644 cache/macos/swift-module-cache/JGUJRRG1ZQ57/CoreMIDI-1HVM0B31HX3RE.pcm
+ delete mode 100644 cache/macos/swift-module-cache/JGUJRRG1ZQ57/CoreMedia-3V0UMVZRWC74I.pcm
+ delete mode 100644 cache/macos/swift-module-cache/JGUJRRG1ZQ57/CoreServices-30WTKVUSAT5XD.pcm
+ delete mode 100644 cache/macos/swift-module-cache/JGUJRRG1ZQ57/CoreText-1AHDUINXVYAKU.pcm
+ delete mode 100644 cache/macos/swift-module-cache/JGUJRRG1ZQ57/CoreTransferable-16NPON5NY0DIM.pcm
+ delete mode 100644 cache/macos/swift-module-cache/JGUJRRG1ZQ57/CoreVideo-31C9063ABTK6H.pcm
+ delete mode 100644 cache/macos/swift-module-cache/JGUJRRG1ZQ57/Darwin-2FOK4VJMGUVXI.pcm
+ delete mode 100644 cache/macos/swift-module-cache/JGUJRRG1ZQ57/DataDetection-34XPR9UW1GUYZ.pcm
+ delete mode 100644 cache/macos/swift-module-cache/JGUJRRG1ZQ57/DiskArbitration-36NCXCFBQ4Y9T.pcm
+ delete mode 100644 cache/macos/swift-module-cache/JGUJRRG1ZQ57/Dispatch-1E7PBK9U36UR9.pcm
+ delete mode 100644 cache/macos/swift-module-cache/JGUJRRG1ZQ57/Foundation-3UBHLNY5PWYV.pcm
+ delete mode 100644 cache/macos/swift-module-cache/JGUJRRG1ZQ57/IOKit-3MKP09D40QI9Q.pcm
+ delete mode 100644 cache/macos/swift-module-cache/JGUJRRG1ZQ57/IOSurface-3A56ESAW2YL0G.pcm
+ delete mode 100644 cache/macos/swift-module-cache/JGUJRRG1ZQ57/ImageIO-QL8T9B3ME9Z7.pcm
+ delete mode 100644 cache/macos/swift-module-cache/JGUJRRG1ZQ57/MachO-1K8ZVNZYTNSE9.pcm
+ delete mode 100644 cache/macos/swift-module-cache/JGUJRRG1ZQ57/MediaToolbox-2T44C4WFOE3IF.pcm
+ delete mode 100644 cache/macos/swift-module-cache/JGUJRRG1ZQ57/Metal-P6BYR5X4UK3F.pcm
+ delete mode 100644 cache/macos/swift-module-cache/JGUJRRG1ZQ57/ObjectiveC-397C6G02R6BT0.pcm
+ delete mode 100644 cache/macos/swift-module-cache/JGUJRRG1ZQ57/OpenGL-3AEQSU04GTZ4A.pcm
+ delete mode 100644 cache/macos/swift-module-cache/JGUJRRG1ZQ57/Security-1FUDECJRBB5LV.pcm
+ delete mode 100644 cache/macos/swift-module-cache/JGUJRRG1ZQ57/SwiftShims-1WSVJG4746Q51.pcm
+ delete mode 100644 cache/macos/swift-module-cache/JGUJRRG1ZQ57/UniformTypeIdentifiers-22MTWFRM46KLZ.pcm
+ delete mode 100644 cache/macos/swift-module-cache/JGUJRRG1ZQ57/VideoToolbox-124ZL3P7G0QT2.pcm
+ delete mode 100644 cache/macos/swift-module-cache/JGUJRRG1ZQ57/XPC-1Z19SIZ8BBUUK.pcm
+ delete mode 100644 cache/macos/swift-module-cache/JGUJRRG1ZQ57/_AvailabilityInternal-3BUNHJ0W0AKAJ.pcm
+ delete mode 100644 cache/macos/swift-module-cache/JGUJRRG1ZQ57/_Builtin_float-1L1O58CTK9GFM.pcm
+ delete mode 100644 cache/macos/swift-module-cache/JGUJRRG1ZQ57/_Builtin_intrinsics-1L1O58CTK9GFM.pcm
+ delete mode 100644 cache/macos/swift-module-cache/JGUJRRG1ZQ57/_Builtin_inttypes-1L1O58CTK9GFM.pcm
+ delete mode 100644 cache/macos/swift-module-cache/JGUJRRG1ZQ57/_Builtin_limits-1L1O58CTK9GFM.pcm
+ delete mode 100644 cache/macos/swift-module-cache/JGUJRRG1ZQ57/_Builtin_stdarg-1L1O58CTK9GFM.pcm
+ delete mode 100644 cache/macos/swift-module-cache/JGUJRRG1ZQ57/_Builtin_stdbool-1L1O58CTK9GFM.pcm
+ delete mode 100644 cache/macos/swift-module-cache/JGUJRRG1ZQ57/_Builtin_stddef-1L1O58CTK9GFM.pcm
+ delete mode 100644 cache/macos/swift-module-cache/JGUJRRG1ZQ57/_Builtin_stdint-1L1O58CTK9GFM.pcm
+ delete mode 100644 cache/macos/swift-module-cache/JGUJRRG1ZQ57/_Builtin_tgmath-1L1O58CTK9GFM.pcm
+ delete mode 100644 cache/macos/swift-module-cache/JGUJRRG1ZQ57/_DarwinFoundation1-3BUNHJ0W0AKAJ.pcm
+ delete mode 100644 cache/macos/swift-module-cache/JGUJRRG1ZQ57/_DarwinFoundation2-3PUA8QSROK03B.pcm
+ delete mode 100644 cache/macos/swift-module-cache/JGUJRRG1ZQ57/_DarwinFoundation3-250EQ735R94IP.pcm
+ delete mode 100644 cache/macos/swift-module-cache/JGUJRRG1ZQ57/_SwiftConcurrencyShims-1WSVJG4746Q51.pcm
+ delete mode 100644 cache/macos/swift-module-cache/JGUJRRG1ZQ57/launch-2MIINEKWBS5N8.pcm
+ delete mode 100644 cache/macos/swift-module-cache/JGUJRRG1ZQ57/libDER-4F60T3W07M6O.pcm
+ delete mode 100644 cache/macos/swift-module-cache/JGUJRRG1ZQ57/libkern-3NU7KOXLO3OC0.pcm
+ delete mode 100644 cache/macos/swift-module-cache/JGUJRRG1ZQ57/os_object-1N0JTG98QGNJ6.pcm
+ delete mode 100644 cache/macos/swift-module-cache/JGUJRRG1ZQ57/os_workgroup-1N0JTG98QGNJ6.pcm
+ delete mode 100644 cache/macos/swift-module-cache/JGUJRRG1ZQ57/ptrauth-1L1O58CTK9GFM.pcm
+ delete mode 100644 cache/macos/swift-module-cache/JGUJRRG1ZQ57/ptrcheck-1L1O58CTK9GFM.pcm
+ delete mode 100644 cache/macos/swift-module-cache/JGUJRRG1ZQ57/simd-3QPFEGJPHQ8AW.pcm
+ delete mode 100644 cache/macos/swift-module-cache/JGUJRRG1ZQ57/string_h-2IPUJ4ULX54T7.pcm
+ delete mode 100644 cache/macos/swift-module-cache/JGUJRRG1ZQ57/sys_types-3PUA8QSROK03B.pcm
+ delete mode 100644 cache/macos/swift-module-cache/MediaToolbox-128414NH8EQFB.swiftmodule
+ delete mode 100644 cache/macos/swift-module-cache/Metal-2RZHZEH7DOOI5.swiftmodule
+ delete mode 100644 cache/macos/swift-module-cache/OSLog-9P98V94T2OIG.swiftmodule
+ delete mode 100644 cache/macos/swift-module-cache/ObjectiveC-23IFVPYGAQUWL.swiftmodule
+ delete mode 100644 cache/macos/swift-module-cache/Observation-2OCQYYZH5LAY1.swiftmodule
+ delete mode 100644 cache/macos/swift-module-cache/QuartzCore-16LRLBR91GQOT.swiftmodule
+ delete mode 100644 cache/macos/swift-module-cache/ScreenCaptureKit-1XJV7DGEL7PLD.swiftmodule
+ delete mode 100644 cache/macos/swift-module-cache/Spatial-2WOZMQT6JO2FR.swiftmodule
+ delete mode 100644 cache/macos/swift-module-cache/Swift-1YTHW9Q29VREM.swiftmodule
+ delete mode 100644 cache/macos/swift-module-cache/SwiftUICore-2N4BVJUP4YFQX.swiftmodule
+ delete mode 100644 cache/macos/swift-module-cache/Symbols-1Z1CQ9QG1GBJM.swiftmodule
+ delete mode 100644 cache/macos/swift-module-cache/Synchronization-2YNNUMJOPWS2T.swiftmodule
+ delete mode 100644 cache/macos/swift-module-cache/System-3U4NXKP27Z7VF.swiftmodule
+ delete mode 100644 cache/macos/swift-module-cache/UniformTypeIdentifiers-1T7GLV112PWDO.swiftmodule
+ delete mode 100644 cache/macos/swift-module-cache/VideoToolbox-12KD00KJEDMO9.swiftmodule
+ delete mode 100644 cache/macos/swift-module-cache/XPC-3IRNJKOFHQ3KL.swiftmodule
+ delete mode 100644 cache/macos/swift-module-cache/_Builtin_float-28ISFJMKJF1XB.swiftmodule
+ delete mode 100644 cache/macos/swift-module-cache/_Concurrency-P6J3YP7SDNKQ.swiftmodule
+ delete mode 100644 cache/macos/swift-module-cache/_DarwinFoundation1-I81IGTE1SDVK.swiftmodule
+ delete mode 100644 cache/macos/swift-module-cache/_DarwinFoundation2-1549YIADVQAUL.swiftmodule
+ delete mode 100644 cache/macos/swift-module-cache/_DarwinFoundation3-2Q0MRXPB85FOM.swiftmodule
+ delete mode 100644 cache/macos/swift-module-cache/_StringProcessing-3GBAWZJTRD34P.swiftmodule
+ delete mode 100644 cache/macos/swift-module-cache/modules.timestamp
+ delete mode 100644 cache/macos/swift-module-cache/os-3K0OGW6A0XV81.swiftmodule
+ delete mode 100644 cache/macos/swift-module-cache/simd-2RL2JT9411JWE.swiftmodule
+
+diff --git a/cache/macos/ok-macos-helper b/cache/macos/ok-macos-helper
+deleted file mode 100755
+index 4405366..0000000
+Binary files a/cache/macos/ok-macos-helper and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/AVFAudio-3TTZ982W9TUXX.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/AVFAudio-3TTZ982W9TUXX.pcm
+deleted file mode 100644
+index 7043182..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/AVFAudio-3TTZ982W9TUXX.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/AVFoundation-VUP58QPDV2RU.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/AVFoundation-VUP58QPDV2RU.pcm
+deleted file mode 100644
+index e9be3a8..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/AVFoundation-VUP58QPDV2RU.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/Accessibility-ZKLETXEDZWUJ.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/Accessibility-ZKLETXEDZWUJ.pcm
+deleted file mode 100644
+index 0b03385..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/Accessibility-ZKLETXEDZWUJ.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/AppKit-15BQDTAGKWFI8.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/AppKit-15BQDTAGKWFI8.pcm
+deleted file mode 100644
+index 2407096..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/AppKit-15BQDTAGKWFI8.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/ApplicationServices-2JSHAK64MT4E7.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/ApplicationServices-2JSHAK64MT4E7.pcm
+deleted file mode 100644
+index 46fe7cd..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/ApplicationServices-2JSHAK64MT4E7.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/AudioToolbox-SR0ZSEDE2GD.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/AudioToolbox-SR0ZSEDE2GD.pcm
+deleted file mode 100644
+index fe55655..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/AudioToolbox-SR0ZSEDE2GD.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/CFNetwork-254K46YLDSI5S.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/CFNetwork-254K46YLDSI5S.pcm
+deleted file mode 100644
+index 2ab6a56..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/CFNetwork-254K46YLDSI5S.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/CUPS-FIOBJDZR9ODM.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/CUPS-FIOBJDZR9ODM.pcm
+deleted file mode 100644
+index 5b4df74..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/CUPS-FIOBJDZR9ODM.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/Carbon-1R4NVRWOG08DL.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/Carbon-1R4NVRWOG08DL.pcm
+deleted file mode 100644
+index 33b8c27..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/Carbon-1R4NVRWOG08DL.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/ColorSync-7O7CJZPOROXA.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/ColorSync-7O7CJZPOROXA.pcm
+deleted file mode 100644
+index 6394be8..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/ColorSync-7O7CJZPOROXA.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/CoreAudio-M55KJVXU5WGT.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/CoreAudio-M55KJVXU5WGT.pcm
+deleted file mode 100644
+index 3c9d816..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/CoreAudio-M55KJVXU5WGT.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/CoreAudioTypes-1IH418RZK12KO.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/CoreAudioTypes-1IH418RZK12KO.pcm
+deleted file mode 100644
+index 76ef506..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/CoreAudioTypes-1IH418RZK12KO.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/CoreData-22F9L8B24V6I.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/CoreData-22F9L8B24V6I.pcm
+deleted file mode 100644
+index e8a22fa..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/CoreData-22F9L8B24V6I.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/CoreFoundation-AT5DEQR3GF63.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/CoreFoundation-AT5DEQR3GF63.pcm
+deleted file mode 100644
+index 2681b80..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/CoreFoundation-AT5DEQR3GF63.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/CoreGraphics-2VXIZC4074IMN.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/CoreGraphics-2VXIZC4074IMN.pcm
+deleted file mode 100644
+index 086aa9f..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/CoreGraphics-2VXIZC4074IMN.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/CoreImage-1IKUJTECJ4R4M.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/CoreImage-1IKUJTECJ4R4M.pcm
+deleted file mode 100644
+index aa17b33..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/CoreImage-1IKUJTECJ4R4M.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/CoreMIDI-1HVM0B31HX3RE.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/CoreMIDI-1HVM0B31HX3RE.pcm
+deleted file mode 100644
+index 2acde66..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/CoreMIDI-1HVM0B31HX3RE.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/CoreMedia-3V0UMVZRWC74I.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/CoreMedia-3V0UMVZRWC74I.pcm
+deleted file mode 100644
+index 91ab76a..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/CoreMedia-3V0UMVZRWC74I.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/CoreServices-30WTKVUSAT5XD.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/CoreServices-30WTKVUSAT5XD.pcm
+deleted file mode 100644
+index 211353b..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/CoreServices-30WTKVUSAT5XD.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/CoreText-1AHDUINXVYAKU.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/CoreText-1AHDUINXVYAKU.pcm
+deleted file mode 100644
+index 6732c5b..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/CoreText-1AHDUINXVYAKU.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/CoreTransferable-16NPON5NY0DIM.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/CoreTransferable-16NPON5NY0DIM.pcm
+deleted file mode 100644
+index 77e1646..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/CoreTransferable-16NPON5NY0DIM.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/CoreVideo-31C9063ABTK6H.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/CoreVideo-31C9063ABTK6H.pcm
+deleted file mode 100644
+index b332dfc..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/CoreVideo-31C9063ABTK6H.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/Darwin-2FOK4VJMGUVXI.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/Darwin-2FOK4VJMGUVXI.pcm
+deleted file mode 100644
+index 1361e10..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/Darwin-2FOK4VJMGUVXI.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/DataDetection-34XPR9UW1GUYZ.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/DataDetection-34XPR9UW1GUYZ.pcm
+deleted file mode 100644
+index e58eeb7..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/DataDetection-34XPR9UW1GUYZ.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/DeveloperToolsSupport-2IOPBJKCUNDLG.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/DeveloperToolsSupport-2IOPBJKCUNDLG.pcm
+deleted file mode 100644
+index cbe56c2..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/DeveloperToolsSupport-2IOPBJKCUNDLG.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/DiskArbitration-36NCXCFBQ4Y9T.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/DiskArbitration-36NCXCFBQ4Y9T.pcm
+deleted file mode 100644
+index 26fdf29..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/DiskArbitration-36NCXCFBQ4Y9T.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/Dispatch-1E7PBK9U36UR9.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/Dispatch-1E7PBK9U36UR9.pcm
+deleted file mode 100644
+index d34d4bc..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/Dispatch-1E7PBK9U36UR9.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/Foundation-3UBHLNY5PWYV.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/Foundation-3UBHLNY5PWYV.pcm
+deleted file mode 100644
+index b8b073b..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/Foundation-3UBHLNY5PWYV.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/IOKit-3MKP09D40QI9Q.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/IOKit-3MKP09D40QI9Q.pcm
+deleted file mode 100644
+index 728538d..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/IOKit-3MKP09D40QI9Q.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/IOSurface-3A56ESAW2YL0G.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/IOSurface-3A56ESAW2YL0G.pcm
+deleted file mode 100644
+index 44feafe..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/IOSurface-3A56ESAW2YL0G.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/ImageIO-QL8T9B3ME9Z7.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/ImageIO-QL8T9B3ME9Z7.pcm
+deleted file mode 100644
+index 595dbd1..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/ImageIO-QL8T9B3ME9Z7.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/MachO-1K8ZVNZYTNSE9.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/MachO-1K8ZVNZYTNSE9.pcm
+deleted file mode 100644
+index 70fdfd6..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/MachO-1K8ZVNZYTNSE9.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/MediaToolbox-2T44C4WFOE3IF.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/MediaToolbox-2T44C4WFOE3IF.pcm
+deleted file mode 100644
+index 41a1375..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/MediaToolbox-2T44C4WFOE3IF.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/Metal-P6BYR5X4UK3F.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/Metal-P6BYR5X4UK3F.pcm
+deleted file mode 100644
+index 0748922..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/Metal-P6BYR5X4UK3F.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/OSLog-3MTAL6Y8RKHZ8.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/OSLog-3MTAL6Y8RKHZ8.pcm
+deleted file mode 100644
+index 20b02d3..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/OSLog-3MTAL6Y8RKHZ8.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/ObjectiveC-397C6G02R6BT0.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/ObjectiveC-397C6G02R6BT0.pcm
+deleted file mode 100644
+index 901df32..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/ObjectiveC-397C6G02R6BT0.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/OpenGL-3AEQSU04GTZ4A.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/OpenGL-3AEQSU04GTZ4A.pcm
+deleted file mode 100644
+index b8e4033..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/OpenGL-3AEQSU04GTZ4A.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/QuartzCore-13BIPUOW0PA3J.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/QuartzCore-13BIPUOW0PA3J.pcm
+deleted file mode 100644
+index 8995d08..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/QuartzCore-13BIPUOW0PA3J.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/ScreenCaptureKit-16W3L1MGC4KGL.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/ScreenCaptureKit-16W3L1MGC4KGL.pcm
+deleted file mode 100644
+index 8a42111..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/ScreenCaptureKit-16W3L1MGC4KGL.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/Security-1FUDECJRBB5LV.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/Security-1FUDECJRBB5LV.pcm
+deleted file mode 100644
+index 98f2661..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/Security-1FUDECJRBB5LV.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/Spatial-2OV1N2FBO5RH8.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/Spatial-2OV1N2FBO5RH8.pcm
+deleted file mode 100644
+index 7ee276f..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/Spatial-2OV1N2FBO5RH8.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/SwiftShims-1WSVJG4746Q51.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/SwiftShims-1WSVJG4746Q51.pcm
+deleted file mode 100644
+index 76c2408..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/SwiftShims-1WSVJG4746Q51.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/SwiftUICore-2Y41CQ4WPU3YW.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/SwiftUICore-2Y41CQ4WPU3YW.pcm
+deleted file mode 100644
+index aa2e412..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/SwiftUICore-2Y41CQ4WPU3YW.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/Symbols-M64IU4HNX15I.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/Symbols-M64IU4HNX15I.pcm
+deleted file mode 100644
+index ac48c3b..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/Symbols-M64IU4HNX15I.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/UniformTypeIdentifiers-22MTWFRM46KLZ.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/UniformTypeIdentifiers-22MTWFRM46KLZ.pcm
+deleted file mode 100644
+index 68f2377..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/UniformTypeIdentifiers-22MTWFRM46KLZ.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/VideoToolbox-124ZL3P7G0QT2.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/VideoToolbox-124ZL3P7G0QT2.pcm
+deleted file mode 100644
+index a9b6cd4..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/VideoToolbox-124ZL3P7G0QT2.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/XPC-1Z19SIZ8BBUUK.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/XPC-1Z19SIZ8BBUUK.pcm
+deleted file mode 100644
+index 30d06f4..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/XPC-1Z19SIZ8BBUUK.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/_AvailabilityInternal-3BUNHJ0W0AKAJ.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/_AvailabilityInternal-3BUNHJ0W0AKAJ.pcm
+deleted file mode 100644
+index 530367b..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/_AvailabilityInternal-3BUNHJ0W0AKAJ.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/_Builtin_float-1L1O58CTK9GFM.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/_Builtin_float-1L1O58CTK9GFM.pcm
+deleted file mode 100644
+index 978ed78..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/_Builtin_float-1L1O58CTK9GFM.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/_Builtin_intrinsics-1L1O58CTK9GFM.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/_Builtin_intrinsics-1L1O58CTK9GFM.pcm
+deleted file mode 100644
+index db11ba1..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/_Builtin_intrinsics-1L1O58CTK9GFM.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/_Builtin_inttypes-1L1O58CTK9GFM.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/_Builtin_inttypes-1L1O58CTK9GFM.pcm
+deleted file mode 100644
+index cea9a11..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/_Builtin_inttypes-1L1O58CTK9GFM.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/_Builtin_limits-1L1O58CTK9GFM.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/_Builtin_limits-1L1O58CTK9GFM.pcm
+deleted file mode 100644
+index 15b0160..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/_Builtin_limits-1L1O58CTK9GFM.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/_Builtin_stdarg-1L1O58CTK9GFM.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/_Builtin_stdarg-1L1O58CTK9GFM.pcm
+deleted file mode 100644
+index 3b9f321..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/_Builtin_stdarg-1L1O58CTK9GFM.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/_Builtin_stdatomic-1L1O58CTK9GFM.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/_Builtin_stdatomic-1L1O58CTK9GFM.pcm
+deleted file mode 100644
+index 90dce5c..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/_Builtin_stdatomic-1L1O58CTK9GFM.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/_Builtin_stdbool-1L1O58CTK9GFM.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/_Builtin_stdbool-1L1O58CTK9GFM.pcm
+deleted file mode 100644
+index d2186a6..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/_Builtin_stdbool-1L1O58CTK9GFM.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/_Builtin_stddef-1L1O58CTK9GFM.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/_Builtin_stddef-1L1O58CTK9GFM.pcm
+deleted file mode 100644
+index fb91934..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/_Builtin_stddef-1L1O58CTK9GFM.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/_Builtin_stdint-1L1O58CTK9GFM.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/_Builtin_stdint-1L1O58CTK9GFM.pcm
+deleted file mode 100644
+index 913004d..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/_Builtin_stdint-1L1O58CTK9GFM.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/_Builtin_tgmath-1L1O58CTK9GFM.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/_Builtin_tgmath-1L1O58CTK9GFM.pcm
+deleted file mode 100644
+index 915657c..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/_Builtin_tgmath-1L1O58CTK9GFM.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/_DarwinFoundation1-3BUNHJ0W0AKAJ.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/_DarwinFoundation1-3BUNHJ0W0AKAJ.pcm
+deleted file mode 100644
+index db82232..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/_DarwinFoundation1-3BUNHJ0W0AKAJ.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/_DarwinFoundation2-3PUA8QSROK03B.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/_DarwinFoundation2-3PUA8QSROK03B.pcm
+deleted file mode 100644
+index caa8b6b..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/_DarwinFoundation2-3PUA8QSROK03B.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/_DarwinFoundation3-250EQ735R94IP.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/_DarwinFoundation3-250EQ735R94IP.pcm
+deleted file mode 100644
+index 6ae112a..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/_DarwinFoundation3-250EQ735R94IP.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/_SwiftConcurrencyShims-1WSVJG4746Q51.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/_SwiftConcurrencyShims-1WSVJG4746Q51.pcm
+deleted file mode 100644
+index 8e1b469..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/_SwiftConcurrencyShims-1WSVJG4746Q51.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/launch-2MIINEKWBS5N8.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/launch-2MIINEKWBS5N8.pcm
+deleted file mode 100644
+index a586cc2..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/launch-2MIINEKWBS5N8.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/libDER-4F60T3W07M6O.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/libDER-4F60T3W07M6O.pcm
+deleted file mode 100644
+index 10f737d..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/libDER-4F60T3W07M6O.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/libkern-3NU7KOXLO3OC0.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/libkern-3NU7KOXLO3OC0.pcm
+deleted file mode 100644
+index 4e386fb..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/libkern-3NU7KOXLO3OC0.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/os-1N0JTG98QGNJ6.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/os-1N0JTG98QGNJ6.pcm
+deleted file mode 100644
+index 883d3c6..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/os-1N0JTG98QGNJ6.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/os_object-1N0JTG98QGNJ6.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/os_object-1N0JTG98QGNJ6.pcm
+deleted file mode 100644
+index 68f26f5..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/os_object-1N0JTG98QGNJ6.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/os_workgroup-1N0JTG98QGNJ6.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/os_workgroup-1N0JTG98QGNJ6.pcm
+deleted file mode 100644
+index da84e3b..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/os_workgroup-1N0JTG98QGNJ6.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/ptrauth-1L1O58CTK9GFM.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/ptrauth-1L1O58CTK9GFM.pcm
+deleted file mode 100644
+index 963fc76..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/ptrauth-1L1O58CTK9GFM.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/ptrcheck-1L1O58CTK9GFM.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/ptrcheck-1L1O58CTK9GFM.pcm
+deleted file mode 100644
+index 9419f02..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/ptrcheck-1L1O58CTK9GFM.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/simd-3QPFEGJPHQ8AW.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/simd-3QPFEGJPHQ8AW.pcm
+deleted file mode 100644
+index a6b4a4d..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/simd-3QPFEGJPHQ8AW.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/string_h-2IPUJ4ULX54T7.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/string_h-2IPUJ4ULX54T7.pcm
+deleted file mode 100644
+index 69cc2c3..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/string_h-2IPUJ4ULX54T7.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/sys_types-3PUA8QSROK03B.pcm b/cache/macos/swift-module-cache/2IGBZH9CRVPOD/sys_types-3PUA8QSROK03B.pcm
+deleted file mode 100644
+index ff124d6..0000000
+Binary files a/cache/macos/swift-module-cache/2IGBZH9CRVPOD/sys_types-3PUA8QSROK03B.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/AVFAudio-3TTZ982W9TUXX.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/AVFAudio-3TTZ982W9TUXX.pcm
+deleted file mode 100644
+index 52fcc8d..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/AVFAudio-3TTZ982W9TUXX.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/AVFoundation-VUP58QPDV2RU.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/AVFoundation-VUP58QPDV2RU.pcm
+deleted file mode 100644
+index cae27fd..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/AVFoundation-VUP58QPDV2RU.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/Accessibility-ZKLETXEDZWUJ.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/Accessibility-ZKLETXEDZWUJ.pcm
+deleted file mode 100644
+index bc881f3..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/Accessibility-ZKLETXEDZWUJ.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/AppKit-15BQDTAGKWFI8.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/AppKit-15BQDTAGKWFI8.pcm
+deleted file mode 100644
+index abeeb94..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/AppKit-15BQDTAGKWFI8.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/ApplicationServices-2JSHAK64MT4E7.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/ApplicationServices-2JSHAK64MT4E7.pcm
+deleted file mode 100644
+index aa05999..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/ApplicationServices-2JSHAK64MT4E7.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/AudioToolbox-SR0ZSEDE2GD.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/AudioToolbox-SR0ZSEDE2GD.pcm
+deleted file mode 100644
+index 80968b8..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/AudioToolbox-SR0ZSEDE2GD.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/CFNetwork-254K46YLDSI5S.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/CFNetwork-254K46YLDSI5S.pcm
+deleted file mode 100644
+index f489567..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/CFNetwork-254K46YLDSI5S.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/CUPS-FIOBJDZR9ODM.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/CUPS-FIOBJDZR9ODM.pcm
+deleted file mode 100644
+index 2700780..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/CUPS-FIOBJDZR9ODM.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/Carbon-1R4NVRWOG08DL.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/Carbon-1R4NVRWOG08DL.pcm
+deleted file mode 100644
+index 3e510e0..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/Carbon-1R4NVRWOG08DL.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/ColorSync-7O7CJZPOROXA.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/ColorSync-7O7CJZPOROXA.pcm
+deleted file mode 100644
+index 245493b..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/ColorSync-7O7CJZPOROXA.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/CoreAudio-M55KJVXU5WGT.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/CoreAudio-M55KJVXU5WGT.pcm
+deleted file mode 100644
+index 4157fc3..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/CoreAudio-M55KJVXU5WGT.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/CoreAudioTypes-1IH418RZK12KO.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/CoreAudioTypes-1IH418RZK12KO.pcm
+deleted file mode 100644
+index a0f2d79..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/CoreAudioTypes-1IH418RZK12KO.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/CoreData-22F9L8B24V6I.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/CoreData-22F9L8B24V6I.pcm
+deleted file mode 100644
+index 1307aeb..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/CoreData-22F9L8B24V6I.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/CoreFoundation-AT5DEQR3GF63.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/CoreFoundation-AT5DEQR3GF63.pcm
+deleted file mode 100644
+index a2ea6c1..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/CoreFoundation-AT5DEQR3GF63.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/CoreGraphics-2VXIZC4074IMN.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/CoreGraphics-2VXIZC4074IMN.pcm
+deleted file mode 100644
+index 31503cd..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/CoreGraphics-2VXIZC4074IMN.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/CoreImage-1IKUJTECJ4R4M.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/CoreImage-1IKUJTECJ4R4M.pcm
+deleted file mode 100644
+index e0d465e..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/CoreImage-1IKUJTECJ4R4M.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/CoreMIDI-1HVM0B31HX3RE.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/CoreMIDI-1HVM0B31HX3RE.pcm
+deleted file mode 100644
+index 3139397..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/CoreMIDI-1HVM0B31HX3RE.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/CoreMedia-3V0UMVZRWC74I.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/CoreMedia-3V0UMVZRWC74I.pcm
+deleted file mode 100644
+index c853d49..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/CoreMedia-3V0UMVZRWC74I.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/CoreServices-30WTKVUSAT5XD.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/CoreServices-30WTKVUSAT5XD.pcm
+deleted file mode 100644
+index cce4d3c..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/CoreServices-30WTKVUSAT5XD.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/CoreText-1AHDUINXVYAKU.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/CoreText-1AHDUINXVYAKU.pcm
+deleted file mode 100644
+index e61cb7f..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/CoreText-1AHDUINXVYAKU.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/CoreTransferable-16NPON5NY0DIM.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/CoreTransferable-16NPON5NY0DIM.pcm
+deleted file mode 100644
+index 3a17d10..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/CoreTransferable-16NPON5NY0DIM.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/CoreVideo-31C9063ABTK6H.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/CoreVideo-31C9063ABTK6H.pcm
+deleted file mode 100644
+index 49d72e3..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/CoreVideo-31C9063ABTK6H.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/Darwin-2FOK4VJMGUVXI.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/Darwin-2FOK4VJMGUVXI.pcm
+deleted file mode 100644
+index 3b893d9..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/Darwin-2FOK4VJMGUVXI.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/DataDetection-34XPR9UW1GUYZ.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/DataDetection-34XPR9UW1GUYZ.pcm
+deleted file mode 100644
+index c77a17b..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/DataDetection-34XPR9UW1GUYZ.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/DeveloperToolsSupport-2IOPBJKCUNDLG.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/DeveloperToolsSupport-2IOPBJKCUNDLG.pcm
+deleted file mode 100644
+index 69f257a..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/DeveloperToolsSupport-2IOPBJKCUNDLG.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/DiskArbitration-36NCXCFBQ4Y9T.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/DiskArbitration-36NCXCFBQ4Y9T.pcm
+deleted file mode 100644
+index 446de3a..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/DiskArbitration-36NCXCFBQ4Y9T.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/Dispatch-1E7PBK9U36UR9.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/Dispatch-1E7PBK9U36UR9.pcm
+deleted file mode 100644
+index cf099a9..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/Dispatch-1E7PBK9U36UR9.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/Foundation-3UBHLNY5PWYV.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/Foundation-3UBHLNY5PWYV.pcm
+deleted file mode 100644
+index 7c710b9..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/Foundation-3UBHLNY5PWYV.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/IOKit-3MKP09D40QI9Q.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/IOKit-3MKP09D40QI9Q.pcm
+deleted file mode 100644
+index 7689ee7..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/IOKit-3MKP09D40QI9Q.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/IOSurface-3A56ESAW2YL0G.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/IOSurface-3A56ESAW2YL0G.pcm
+deleted file mode 100644
+index 6ef3fe3..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/IOSurface-3A56ESAW2YL0G.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/ImageIO-QL8T9B3ME9Z7.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/ImageIO-QL8T9B3ME9Z7.pcm
+deleted file mode 100644
+index 9a288de..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/ImageIO-QL8T9B3ME9Z7.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/MachO-1K8ZVNZYTNSE9.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/MachO-1K8ZVNZYTNSE9.pcm
+deleted file mode 100644
+index 189012a..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/MachO-1K8ZVNZYTNSE9.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/MediaToolbox-2T44C4WFOE3IF.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/MediaToolbox-2T44C4WFOE3IF.pcm
+deleted file mode 100644
+index ce4d9c1..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/MediaToolbox-2T44C4WFOE3IF.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/Metal-P6BYR5X4UK3F.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/Metal-P6BYR5X4UK3F.pcm
+deleted file mode 100644
+index e6f39ac..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/Metal-P6BYR5X4UK3F.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/OSLog-3MTAL6Y8RKHZ8.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/OSLog-3MTAL6Y8RKHZ8.pcm
+deleted file mode 100644
+index 140fe91..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/OSLog-3MTAL6Y8RKHZ8.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/ObjectiveC-397C6G02R6BT0.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/ObjectiveC-397C6G02R6BT0.pcm
+deleted file mode 100644
+index 01c7067..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/ObjectiveC-397C6G02R6BT0.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/OpenGL-3AEQSU04GTZ4A.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/OpenGL-3AEQSU04GTZ4A.pcm
+deleted file mode 100644
+index 259b907..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/OpenGL-3AEQSU04GTZ4A.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/QuartzCore-13BIPUOW0PA3J.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/QuartzCore-13BIPUOW0PA3J.pcm
+deleted file mode 100644
+index 9ee2135..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/QuartzCore-13BIPUOW0PA3J.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/ScreenCaptureKit-16W3L1MGC4KGL.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/ScreenCaptureKit-16W3L1MGC4KGL.pcm
+deleted file mode 100644
+index afe040d..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/ScreenCaptureKit-16W3L1MGC4KGL.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/Security-1FUDECJRBB5LV.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/Security-1FUDECJRBB5LV.pcm
+deleted file mode 100644
+index b36e8b1..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/Security-1FUDECJRBB5LV.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/Spatial-2OV1N2FBO5RH8.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/Spatial-2OV1N2FBO5RH8.pcm
+deleted file mode 100644
+index b942797..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/Spatial-2OV1N2FBO5RH8.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/SwiftShims-1WSVJG4746Q51.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/SwiftShims-1WSVJG4746Q51.pcm
+deleted file mode 100644
+index 11022d9..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/SwiftShims-1WSVJG4746Q51.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/SwiftUICore-2Y41CQ4WPU3YW.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/SwiftUICore-2Y41CQ4WPU3YW.pcm
+deleted file mode 100644
+index 5e65ced..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/SwiftUICore-2Y41CQ4WPU3YW.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/Symbols-M64IU4HNX15I.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/Symbols-M64IU4HNX15I.pcm
+deleted file mode 100644
+index 2ee851b..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/Symbols-M64IU4HNX15I.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/UniformTypeIdentifiers-22MTWFRM46KLZ.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/UniformTypeIdentifiers-22MTWFRM46KLZ.pcm
+deleted file mode 100644
+index 4d97768..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/UniformTypeIdentifiers-22MTWFRM46KLZ.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/VideoToolbox-124ZL3P7G0QT2.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/VideoToolbox-124ZL3P7G0QT2.pcm
+deleted file mode 100644
+index f5b28d8..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/VideoToolbox-124ZL3P7G0QT2.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/XPC-1Z19SIZ8BBUUK.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/XPC-1Z19SIZ8BBUUK.pcm
+deleted file mode 100644
+index 398e0df..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/XPC-1Z19SIZ8BBUUK.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/_AvailabilityInternal-3BUNHJ0W0AKAJ.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/_AvailabilityInternal-3BUNHJ0W0AKAJ.pcm
+deleted file mode 100644
+index ded64c5..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/_AvailabilityInternal-3BUNHJ0W0AKAJ.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/_Builtin_float-1L1O58CTK9GFM.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/_Builtin_float-1L1O58CTK9GFM.pcm
+deleted file mode 100644
+index 9d6446a..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/_Builtin_float-1L1O58CTK9GFM.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/_Builtin_intrinsics-1L1O58CTK9GFM.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/_Builtin_intrinsics-1L1O58CTK9GFM.pcm
+deleted file mode 100644
+index 51928f1..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/_Builtin_intrinsics-1L1O58CTK9GFM.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/_Builtin_inttypes-1L1O58CTK9GFM.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/_Builtin_inttypes-1L1O58CTK9GFM.pcm
+deleted file mode 100644
+index ef70871..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/_Builtin_inttypes-1L1O58CTK9GFM.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/_Builtin_limits-1L1O58CTK9GFM.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/_Builtin_limits-1L1O58CTK9GFM.pcm
+deleted file mode 100644
+index 62ce421..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/_Builtin_limits-1L1O58CTK9GFM.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/_Builtin_stdarg-1L1O58CTK9GFM.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/_Builtin_stdarg-1L1O58CTK9GFM.pcm
+deleted file mode 100644
+index 33c08f8..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/_Builtin_stdarg-1L1O58CTK9GFM.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/_Builtin_stdatomic-1L1O58CTK9GFM.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/_Builtin_stdatomic-1L1O58CTK9GFM.pcm
+deleted file mode 100644
+index e01a057..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/_Builtin_stdatomic-1L1O58CTK9GFM.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/_Builtin_stdbool-1L1O58CTK9GFM.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/_Builtin_stdbool-1L1O58CTK9GFM.pcm
+deleted file mode 100644
+index 7c3fd14..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/_Builtin_stdbool-1L1O58CTK9GFM.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/_Builtin_stddef-1L1O58CTK9GFM.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/_Builtin_stddef-1L1O58CTK9GFM.pcm
+deleted file mode 100644
+index 4347129..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/_Builtin_stddef-1L1O58CTK9GFM.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/_Builtin_stdint-1L1O58CTK9GFM.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/_Builtin_stdint-1L1O58CTK9GFM.pcm
+deleted file mode 100644
+index 4f3e079..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/_Builtin_stdint-1L1O58CTK9GFM.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/_Builtin_tgmath-1L1O58CTK9GFM.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/_Builtin_tgmath-1L1O58CTK9GFM.pcm
+deleted file mode 100644
+index d2d1f04..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/_Builtin_tgmath-1L1O58CTK9GFM.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/_DarwinFoundation1-3BUNHJ0W0AKAJ.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/_DarwinFoundation1-3BUNHJ0W0AKAJ.pcm
+deleted file mode 100644
+index 6821e6c..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/_DarwinFoundation1-3BUNHJ0W0AKAJ.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/_DarwinFoundation2-3PUA8QSROK03B.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/_DarwinFoundation2-3PUA8QSROK03B.pcm
+deleted file mode 100644
+index 7a3f201..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/_DarwinFoundation2-3PUA8QSROK03B.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/_DarwinFoundation3-250EQ735R94IP.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/_DarwinFoundation3-250EQ735R94IP.pcm
+deleted file mode 100644
+index c4b19a7..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/_DarwinFoundation3-250EQ735R94IP.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/_SwiftConcurrencyShims-1WSVJG4746Q51.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/_SwiftConcurrencyShims-1WSVJG4746Q51.pcm
+deleted file mode 100644
+index 99f8ed8..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/_SwiftConcurrencyShims-1WSVJG4746Q51.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/launch-2MIINEKWBS5N8.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/launch-2MIINEKWBS5N8.pcm
+deleted file mode 100644
+index c04520d..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/launch-2MIINEKWBS5N8.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/libDER-4F60T3W07M6O.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/libDER-4F60T3W07M6O.pcm
+deleted file mode 100644
+index 94f559e..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/libDER-4F60T3W07M6O.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/libkern-3NU7KOXLO3OC0.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/libkern-3NU7KOXLO3OC0.pcm
+deleted file mode 100644
+index be3e7c2..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/libkern-3NU7KOXLO3OC0.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/os-1N0JTG98QGNJ6.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/os-1N0JTG98QGNJ6.pcm
+deleted file mode 100644
+index 481db93..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/os-1N0JTG98QGNJ6.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/os_object-1N0JTG98QGNJ6.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/os_object-1N0JTG98QGNJ6.pcm
+deleted file mode 100644
+index d83d437..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/os_object-1N0JTG98QGNJ6.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/os_workgroup-1N0JTG98QGNJ6.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/os_workgroup-1N0JTG98QGNJ6.pcm
+deleted file mode 100644
+index 15189b3..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/os_workgroup-1N0JTG98QGNJ6.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/ptrauth-1L1O58CTK9GFM.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/ptrauth-1L1O58CTK9GFM.pcm
+deleted file mode 100644
+index 22be976..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/ptrauth-1L1O58CTK9GFM.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/ptrcheck-1L1O58CTK9GFM.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/ptrcheck-1L1O58CTK9GFM.pcm
+deleted file mode 100644
+index 37814c9..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/ptrcheck-1L1O58CTK9GFM.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/simd-3QPFEGJPHQ8AW.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/simd-3QPFEGJPHQ8AW.pcm
+deleted file mode 100644
+index 0b815ee..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/simd-3QPFEGJPHQ8AW.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/string_h-2IPUJ4ULX54T7.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/string_h-2IPUJ4ULX54T7.pcm
+deleted file mode 100644
+index 0cbdc93..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/string_h-2IPUJ4ULX54T7.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/sys_types-3PUA8QSROK03B.pcm b/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/sys_types-3PUA8QSROK03B.pcm
+deleted file mode 100644
+index 52477bc..0000000
+Binary files a/cache/macos/swift-module-cache/3SQCXEGQ1HIZB/sys_types-3PUA8QSROK03B.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/AVFAudio-ULIMDC58TFLA.swiftmodule b/cache/macos/swift-module-cache/AVFAudio-ULIMDC58TFLA.swiftmodule
+deleted file mode 100644
+index aaf88a7..0000000
+Binary files a/cache/macos/swift-module-cache/AVFAudio-ULIMDC58TFLA.swiftmodule and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/AVFoundation-29UZK31VTCKCY.swiftmodule b/cache/macos/swift-module-cache/AVFoundation-29UZK31VTCKCY.swiftmodule
+deleted file mode 100644
+index 90e6f78..0000000
+Binary files a/cache/macos/swift-module-cache/AVFoundation-29UZK31VTCKCY.swiftmodule and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/Accessibility-1NWFBKCQMTDLC.swiftmodule b/cache/macos/swift-module-cache/Accessibility-1NWFBKCQMTDLC.swiftmodule
+deleted file mode 100644
+index f49924b..0000000
+Binary files a/cache/macos/swift-module-cache/Accessibility-1NWFBKCQMTDLC.swiftmodule and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/AppKit-1PA8FVRH98Y4L.swiftmodule b/cache/macos/swift-module-cache/AppKit-1PA8FVRH98Y4L.swiftmodule
+deleted file mode 100644
+index 82a7fb0..0000000
+Binary files a/cache/macos/swift-module-cache/AppKit-1PA8FVRH98Y4L.swiftmodule and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/AudioToolbox-2NXWS2JITD9RL.swiftmodule b/cache/macos/swift-module-cache/AudioToolbox-2NXWS2JITD9RL.swiftmodule
+deleted file mode 100644
+index 312eb54..0000000
+Binary files a/cache/macos/swift-module-cache/AudioToolbox-2NXWS2JITD9RL.swiftmodule and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/ColorSync-1QLXGTD5IK3HO.swiftmodule b/cache/macos/swift-module-cache/ColorSync-1QLXGTD5IK3HO.swiftmodule
+deleted file mode 100644
+index 5b9af57..0000000
+Binary files a/cache/macos/swift-module-cache/ColorSync-1QLXGTD5IK3HO.swiftmodule and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/Combine-2NL6DX0JUKUVJ.swiftmodule b/cache/macos/swift-module-cache/Combine-2NL6DX0JUKUVJ.swiftmodule
+deleted file mode 100644
+index f0ad260..0000000
+Binary files a/cache/macos/swift-module-cache/Combine-2NL6DX0JUKUVJ.swiftmodule and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/CoreAudio-3QYPSVUFJMSZ4.swiftmodule b/cache/macos/swift-module-cache/CoreAudio-3QYPSVUFJMSZ4.swiftmodule
+deleted file mode 100644
+index 5d83aaf..0000000
+Binary files a/cache/macos/swift-module-cache/CoreAudio-3QYPSVUFJMSZ4.swiftmodule and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/CoreData-11UVO5XYHVC57.swiftmodule b/cache/macos/swift-module-cache/CoreData-11UVO5XYHVC57.swiftmodule
+deleted file mode 100644
+index 44effa6..0000000
+Binary files a/cache/macos/swift-module-cache/CoreData-11UVO5XYHVC57.swiftmodule and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/CoreFoundation-2766Q714L84OP.swiftmodule b/cache/macos/swift-module-cache/CoreFoundation-2766Q714L84OP.swiftmodule
+deleted file mode 100644
+index 747ce06..0000000
+Binary files a/cache/macos/swift-module-cache/CoreFoundation-2766Q714L84OP.swiftmodule and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/CoreGraphics-12U916BH9UI18.swiftmodule b/cache/macos/swift-module-cache/CoreGraphics-12U916BH9UI18.swiftmodule
+deleted file mode 100644
+index d829b08..0000000
+Binary files a/cache/macos/swift-module-cache/CoreGraphics-12U916BH9UI18.swiftmodule and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/CoreImage-E0XTR1QOQPZA.swiftmodule b/cache/macos/swift-module-cache/CoreImage-E0XTR1QOQPZA.swiftmodule
+deleted file mode 100644
+index a939781..0000000
+Binary files a/cache/macos/swift-module-cache/CoreImage-E0XTR1QOQPZA.swiftmodule and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/CoreMIDI-2HKU3O9L9ADEV.swiftmodule b/cache/macos/swift-module-cache/CoreMIDI-2HKU3O9L9ADEV.swiftmodule
+deleted file mode 100644
+index 268fb75..0000000
+Binary files a/cache/macos/swift-module-cache/CoreMIDI-2HKU3O9L9ADEV.swiftmodule and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/CoreMedia-203DLU4DZGCB0.swiftmodule b/cache/macos/swift-module-cache/CoreMedia-203DLU4DZGCB0.swiftmodule
+deleted file mode 100644
+index 36d58cc..0000000
+Binary files a/cache/macos/swift-module-cache/CoreMedia-203DLU4DZGCB0.swiftmodule and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/CoreText-2GK6QV3S96HEI.swiftmodule b/cache/macos/swift-module-cache/CoreText-2GK6QV3S96HEI.swiftmodule
+deleted file mode 100644
+index 8a08fe2..0000000
+Binary files a/cache/macos/swift-module-cache/CoreText-2GK6QV3S96HEI.swiftmodule and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/CoreTransferable-3K9XKJBW8S6R4.swiftmodule b/cache/macos/swift-module-cache/CoreTransferable-3K9XKJBW8S6R4.swiftmodule
+deleted file mode 100644
+index bc6050e..0000000
+Binary files a/cache/macos/swift-module-cache/CoreTransferable-3K9XKJBW8S6R4.swiftmodule and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/CoreVideo-3PSUKY2IOH4VU.swiftmodule b/cache/macos/swift-module-cache/CoreVideo-3PSUKY2IOH4VU.swiftmodule
+deleted file mode 100644
+index 8104494..0000000
+Binary files a/cache/macos/swift-module-cache/CoreVideo-3PSUKY2IOH4VU.swiftmodule and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/Darwin-1025YOHDCMGBI.swiftmodule b/cache/macos/swift-module-cache/Darwin-1025YOHDCMGBI.swiftmodule
+deleted file mode 100644
+index ed1640e..0000000
+Binary files a/cache/macos/swift-module-cache/Darwin-1025YOHDCMGBI.swiftmodule and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/DataDetection-3L7LAVHVH57SM.swiftmodule b/cache/macos/swift-module-cache/DataDetection-3L7LAVHVH57SM.swiftmodule
+deleted file mode 100644
+index 29995fe..0000000
+Binary files a/cache/macos/swift-module-cache/DataDetection-3L7LAVHVH57SM.swiftmodule and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/DeveloperToolsSupport-N7O52YTJR8H4.swiftmodule b/cache/macos/swift-module-cache/DeveloperToolsSupport-N7O52YTJR8H4.swiftmodule
+deleted file mode 100644
+index 3bdf281..0000000
+Binary files a/cache/macos/swift-module-cache/DeveloperToolsSupport-N7O52YTJR8H4.swiftmodule and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/Dispatch-17Q2ZGQNNFMU0.swiftmodule b/cache/macos/swift-module-cache/Dispatch-17Q2ZGQNNFMU0.swiftmodule
+deleted file mode 100644
+index 6ab728b..0000000
+Binary files a/cache/macos/swift-module-cache/Dispatch-17Q2ZGQNNFMU0.swiftmodule and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/Foundation-1BD5MT57XDLML.swiftmodule b/cache/macos/swift-module-cache/Foundation-1BD5MT57XDLML.swiftmodule
+deleted file mode 100644
+index deafe89..0000000
+Binary files a/cache/macos/swift-module-cache/Foundation-1BD5MT57XDLML.swiftmodule and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/IOKit-39F3J32IYKLOX.swiftmodule b/cache/macos/swift-module-cache/IOKit-39F3J32IYKLOX.swiftmodule
+deleted file mode 100644
+index c1279ff..0000000
+Binary files a/cache/macos/swift-module-cache/IOKit-39F3J32IYKLOX.swiftmodule and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/ImageIO-1CHMDEBRJ09XP.swiftmodule b/cache/macos/swift-module-cache/ImageIO-1CHMDEBRJ09XP.swiftmodule
+deleted file mode 100644
+index 5634e59..0000000
+Binary files a/cache/macos/swift-module-cache/ImageIO-1CHMDEBRJ09XP.swiftmodule and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/ApplicationServices-2JSHAK64MT4E7.pcm b/cache/macos/swift-module-cache/JGUJRRG1ZQ57/ApplicationServices-2JSHAK64MT4E7.pcm
+deleted file mode 100644
+index 9cd6ab8..0000000
+Binary files a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/ApplicationServices-2JSHAK64MT4E7.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/AudioToolbox-SR0ZSEDE2GD.pcm b/cache/macos/swift-module-cache/JGUJRRG1ZQ57/AudioToolbox-SR0ZSEDE2GD.pcm
+deleted file mode 100644
+index 6558cfb..0000000
+Binary files a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/AudioToolbox-SR0ZSEDE2GD.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/CFNetwork-254K46YLDSI5S.pcm b/cache/macos/swift-module-cache/JGUJRRG1ZQ57/CFNetwork-254K46YLDSI5S.pcm
+deleted file mode 100644
+index 6d135c5..0000000
+Binary files a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/CFNetwork-254K46YLDSI5S.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/CUPS-FIOBJDZR9ODM.pcm b/cache/macos/swift-module-cache/JGUJRRG1ZQ57/CUPS-FIOBJDZR9ODM.pcm
+deleted file mode 100644
+index a9675c0..0000000
+Binary files a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/CUPS-FIOBJDZR9ODM.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/Carbon-1R4NVRWOG08DL.pcm b/cache/macos/swift-module-cache/JGUJRRG1ZQ57/Carbon-1R4NVRWOG08DL.pcm
+deleted file mode 100644
+index f101f4c..0000000
+Binary files a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/Carbon-1R4NVRWOG08DL.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/ColorSync-7O7CJZPOROXA.pcm b/cache/macos/swift-module-cache/JGUJRRG1ZQ57/ColorSync-7O7CJZPOROXA.pcm
+deleted file mode 100644
+index 7c9ad9a..0000000
+Binary files a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/ColorSync-7O7CJZPOROXA.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/CoreAudio-M55KJVXU5WGT.pcm b/cache/macos/swift-module-cache/JGUJRRG1ZQ57/CoreAudio-M55KJVXU5WGT.pcm
+deleted file mode 100644
+index 703edda..0000000
+Binary files a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/CoreAudio-M55KJVXU5WGT.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/CoreAudioTypes-1IH418RZK12KO.pcm b/cache/macos/swift-module-cache/JGUJRRG1ZQ57/CoreAudioTypes-1IH418RZK12KO.pcm
+deleted file mode 100644
+index f47e373..0000000
+Binary files a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/CoreAudioTypes-1IH418RZK12KO.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/CoreFoundation-AT5DEQR3GF63.pcm b/cache/macos/swift-module-cache/JGUJRRG1ZQ57/CoreFoundation-AT5DEQR3GF63.pcm
+deleted file mode 100644
+index 8b20afd..0000000
+Binary files a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/CoreFoundation-AT5DEQR3GF63.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/CoreGraphics-2VXIZC4074IMN.pcm b/cache/macos/swift-module-cache/JGUJRRG1ZQ57/CoreGraphics-2VXIZC4074IMN.pcm
+deleted file mode 100644
+index 926a753..0000000
+Binary files a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/CoreGraphics-2VXIZC4074IMN.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/CoreMIDI-1HVM0B31HX3RE.pcm b/cache/macos/swift-module-cache/JGUJRRG1ZQ57/CoreMIDI-1HVM0B31HX3RE.pcm
+deleted file mode 100644
+index b0ee96f..0000000
+Binary files a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/CoreMIDI-1HVM0B31HX3RE.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/CoreMedia-3V0UMVZRWC74I.pcm b/cache/macos/swift-module-cache/JGUJRRG1ZQ57/CoreMedia-3V0UMVZRWC74I.pcm
+deleted file mode 100644
+index 98b36ac..0000000
+Binary files a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/CoreMedia-3V0UMVZRWC74I.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/CoreServices-30WTKVUSAT5XD.pcm b/cache/macos/swift-module-cache/JGUJRRG1ZQ57/CoreServices-30WTKVUSAT5XD.pcm
+deleted file mode 100644
+index a15315f..0000000
+Binary files a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/CoreServices-30WTKVUSAT5XD.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/CoreText-1AHDUINXVYAKU.pcm b/cache/macos/swift-module-cache/JGUJRRG1ZQ57/CoreText-1AHDUINXVYAKU.pcm
+deleted file mode 100644
+index 2f26558..0000000
+Binary files a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/CoreText-1AHDUINXVYAKU.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/CoreTransferable-16NPON5NY0DIM.pcm b/cache/macos/swift-module-cache/JGUJRRG1ZQ57/CoreTransferable-16NPON5NY0DIM.pcm
+deleted file mode 100644
+index e9f1d59..0000000
+Binary files a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/CoreTransferable-16NPON5NY0DIM.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/CoreVideo-31C9063ABTK6H.pcm b/cache/macos/swift-module-cache/JGUJRRG1ZQ57/CoreVideo-31C9063ABTK6H.pcm
+deleted file mode 100644
+index 78ea372..0000000
+Binary files a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/CoreVideo-31C9063ABTK6H.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/Darwin-2FOK4VJMGUVXI.pcm b/cache/macos/swift-module-cache/JGUJRRG1ZQ57/Darwin-2FOK4VJMGUVXI.pcm
+deleted file mode 100644
+index 6228235..0000000
+Binary files a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/Darwin-2FOK4VJMGUVXI.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/DataDetection-34XPR9UW1GUYZ.pcm b/cache/macos/swift-module-cache/JGUJRRG1ZQ57/DataDetection-34XPR9UW1GUYZ.pcm
+deleted file mode 100644
+index 3785e87..0000000
+Binary files a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/DataDetection-34XPR9UW1GUYZ.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/DiskArbitration-36NCXCFBQ4Y9T.pcm b/cache/macos/swift-module-cache/JGUJRRG1ZQ57/DiskArbitration-36NCXCFBQ4Y9T.pcm
+deleted file mode 100644
+index 9f72ed0..0000000
+Binary files a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/DiskArbitration-36NCXCFBQ4Y9T.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/Dispatch-1E7PBK9U36UR9.pcm b/cache/macos/swift-module-cache/JGUJRRG1ZQ57/Dispatch-1E7PBK9U36UR9.pcm
+deleted file mode 100644
+index 4c5c4e2..0000000
+Binary files a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/Dispatch-1E7PBK9U36UR9.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/Foundation-3UBHLNY5PWYV.pcm b/cache/macos/swift-module-cache/JGUJRRG1ZQ57/Foundation-3UBHLNY5PWYV.pcm
+deleted file mode 100644
+index 2cf7eaa..0000000
+Binary files a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/Foundation-3UBHLNY5PWYV.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/IOKit-3MKP09D40QI9Q.pcm b/cache/macos/swift-module-cache/JGUJRRG1ZQ57/IOKit-3MKP09D40QI9Q.pcm
+deleted file mode 100644
+index dc9e062..0000000
+Binary files a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/IOKit-3MKP09D40QI9Q.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/IOSurface-3A56ESAW2YL0G.pcm b/cache/macos/swift-module-cache/JGUJRRG1ZQ57/IOSurface-3A56ESAW2YL0G.pcm
+deleted file mode 100644
+index 1fd8813..0000000
+Binary files a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/IOSurface-3A56ESAW2YL0G.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/ImageIO-QL8T9B3ME9Z7.pcm b/cache/macos/swift-module-cache/JGUJRRG1ZQ57/ImageIO-QL8T9B3ME9Z7.pcm
+deleted file mode 100644
+index b6644d8..0000000
+Binary files a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/ImageIO-QL8T9B3ME9Z7.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/MachO-1K8ZVNZYTNSE9.pcm b/cache/macos/swift-module-cache/JGUJRRG1ZQ57/MachO-1K8ZVNZYTNSE9.pcm
+deleted file mode 100644
+index 9fe8032..0000000
+Binary files a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/MachO-1K8ZVNZYTNSE9.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/MediaToolbox-2T44C4WFOE3IF.pcm b/cache/macos/swift-module-cache/JGUJRRG1ZQ57/MediaToolbox-2T44C4WFOE3IF.pcm
+deleted file mode 100644
+index 084f716..0000000
+Binary files a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/MediaToolbox-2T44C4WFOE3IF.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/Metal-P6BYR5X4UK3F.pcm b/cache/macos/swift-module-cache/JGUJRRG1ZQ57/Metal-P6BYR5X4UK3F.pcm
+deleted file mode 100644
+index 9df2b6c..0000000
+Binary files a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/Metal-P6BYR5X4UK3F.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/ObjectiveC-397C6G02R6BT0.pcm b/cache/macos/swift-module-cache/JGUJRRG1ZQ57/ObjectiveC-397C6G02R6BT0.pcm
+deleted file mode 100644
+index 15892b5..0000000
+Binary files a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/ObjectiveC-397C6G02R6BT0.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/OpenGL-3AEQSU04GTZ4A.pcm b/cache/macos/swift-module-cache/JGUJRRG1ZQ57/OpenGL-3AEQSU04GTZ4A.pcm
+deleted file mode 100644
+index 8a5e271..0000000
+Binary files a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/OpenGL-3AEQSU04GTZ4A.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/Security-1FUDECJRBB5LV.pcm b/cache/macos/swift-module-cache/JGUJRRG1ZQ57/Security-1FUDECJRBB5LV.pcm
+deleted file mode 100644
+index 4386353..0000000
+Binary files a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/Security-1FUDECJRBB5LV.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/SwiftShims-1WSVJG4746Q51.pcm b/cache/macos/swift-module-cache/JGUJRRG1ZQ57/SwiftShims-1WSVJG4746Q51.pcm
+deleted file mode 100644
+index 737e70f..0000000
+Binary files a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/SwiftShims-1WSVJG4746Q51.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/UniformTypeIdentifiers-22MTWFRM46KLZ.pcm b/cache/macos/swift-module-cache/JGUJRRG1ZQ57/UniformTypeIdentifiers-22MTWFRM46KLZ.pcm
+deleted file mode 100644
+index 11f1731..0000000
+Binary files a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/UniformTypeIdentifiers-22MTWFRM46KLZ.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/VideoToolbox-124ZL3P7G0QT2.pcm b/cache/macos/swift-module-cache/JGUJRRG1ZQ57/VideoToolbox-124ZL3P7G0QT2.pcm
+deleted file mode 100644
+index 710a69c..0000000
+Binary files a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/VideoToolbox-124ZL3P7G0QT2.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/XPC-1Z19SIZ8BBUUK.pcm b/cache/macos/swift-module-cache/JGUJRRG1ZQ57/XPC-1Z19SIZ8BBUUK.pcm
+deleted file mode 100644
+index 0802823..0000000
+Binary files a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/XPC-1Z19SIZ8BBUUK.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/_AvailabilityInternal-3BUNHJ0W0AKAJ.pcm b/cache/macos/swift-module-cache/JGUJRRG1ZQ57/_AvailabilityInternal-3BUNHJ0W0AKAJ.pcm
+deleted file mode 100644
+index e91c29f..0000000
+Binary files a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/_AvailabilityInternal-3BUNHJ0W0AKAJ.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/_Builtin_float-1L1O58CTK9GFM.pcm b/cache/macos/swift-module-cache/JGUJRRG1ZQ57/_Builtin_float-1L1O58CTK9GFM.pcm
+deleted file mode 100644
+index f51cd41..0000000
+Binary files a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/_Builtin_float-1L1O58CTK9GFM.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/_Builtin_intrinsics-1L1O58CTK9GFM.pcm b/cache/macos/swift-module-cache/JGUJRRG1ZQ57/_Builtin_intrinsics-1L1O58CTK9GFM.pcm
+deleted file mode 100644
+index a10ee3b..0000000
+Binary files a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/_Builtin_intrinsics-1L1O58CTK9GFM.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/_Builtin_inttypes-1L1O58CTK9GFM.pcm b/cache/macos/swift-module-cache/JGUJRRG1ZQ57/_Builtin_inttypes-1L1O58CTK9GFM.pcm
+deleted file mode 100644
+index 27ccdf1..0000000
+Binary files a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/_Builtin_inttypes-1L1O58CTK9GFM.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/_Builtin_limits-1L1O58CTK9GFM.pcm b/cache/macos/swift-module-cache/JGUJRRG1ZQ57/_Builtin_limits-1L1O58CTK9GFM.pcm
+deleted file mode 100644
+index 2610389..0000000
+Binary files a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/_Builtin_limits-1L1O58CTK9GFM.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/_Builtin_stdarg-1L1O58CTK9GFM.pcm b/cache/macos/swift-module-cache/JGUJRRG1ZQ57/_Builtin_stdarg-1L1O58CTK9GFM.pcm
+deleted file mode 100644
+index d7eb1c8..0000000
+Binary files a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/_Builtin_stdarg-1L1O58CTK9GFM.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/_Builtin_stdbool-1L1O58CTK9GFM.pcm b/cache/macos/swift-module-cache/JGUJRRG1ZQ57/_Builtin_stdbool-1L1O58CTK9GFM.pcm
+deleted file mode 100644
+index 2b9ee82..0000000
+Binary files a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/_Builtin_stdbool-1L1O58CTK9GFM.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/_Builtin_stddef-1L1O58CTK9GFM.pcm b/cache/macos/swift-module-cache/JGUJRRG1ZQ57/_Builtin_stddef-1L1O58CTK9GFM.pcm
+deleted file mode 100644
+index 62b5dd3..0000000
+Binary files a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/_Builtin_stddef-1L1O58CTK9GFM.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/_Builtin_stdint-1L1O58CTK9GFM.pcm b/cache/macos/swift-module-cache/JGUJRRG1ZQ57/_Builtin_stdint-1L1O58CTK9GFM.pcm
+deleted file mode 100644
+index 0550d8a..0000000
+Binary files a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/_Builtin_stdint-1L1O58CTK9GFM.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/_Builtin_tgmath-1L1O58CTK9GFM.pcm b/cache/macos/swift-module-cache/JGUJRRG1ZQ57/_Builtin_tgmath-1L1O58CTK9GFM.pcm
+deleted file mode 100644
+index 3c1071a..0000000
+Binary files a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/_Builtin_tgmath-1L1O58CTK9GFM.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/_DarwinFoundation1-3BUNHJ0W0AKAJ.pcm b/cache/macos/swift-module-cache/JGUJRRG1ZQ57/_DarwinFoundation1-3BUNHJ0W0AKAJ.pcm
+deleted file mode 100644
+index 310ba0a..0000000
+Binary files a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/_DarwinFoundation1-3BUNHJ0W0AKAJ.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/_DarwinFoundation2-3PUA8QSROK03B.pcm b/cache/macos/swift-module-cache/JGUJRRG1ZQ57/_DarwinFoundation2-3PUA8QSROK03B.pcm
+deleted file mode 100644
+index 883bd7d..0000000
+Binary files a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/_DarwinFoundation2-3PUA8QSROK03B.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/_DarwinFoundation3-250EQ735R94IP.pcm b/cache/macos/swift-module-cache/JGUJRRG1ZQ57/_DarwinFoundation3-250EQ735R94IP.pcm
+deleted file mode 100644
+index d72837c..0000000
+Binary files a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/_DarwinFoundation3-250EQ735R94IP.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/_SwiftConcurrencyShims-1WSVJG4746Q51.pcm b/cache/macos/swift-module-cache/JGUJRRG1ZQ57/_SwiftConcurrencyShims-1WSVJG4746Q51.pcm
+deleted file mode 100644
+index 87e8d1f..0000000
+Binary files a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/_SwiftConcurrencyShims-1WSVJG4746Q51.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/launch-2MIINEKWBS5N8.pcm b/cache/macos/swift-module-cache/JGUJRRG1ZQ57/launch-2MIINEKWBS5N8.pcm
+deleted file mode 100644
+index 17b3d62..0000000
+Binary files a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/launch-2MIINEKWBS5N8.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/libDER-4F60T3W07M6O.pcm b/cache/macos/swift-module-cache/JGUJRRG1ZQ57/libDER-4F60T3W07M6O.pcm
+deleted file mode 100644
+index eea4fc7..0000000
+Binary files a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/libDER-4F60T3W07M6O.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/libkern-3NU7KOXLO3OC0.pcm b/cache/macos/swift-module-cache/JGUJRRG1ZQ57/libkern-3NU7KOXLO3OC0.pcm
+deleted file mode 100644
+index 15c1fa7..0000000
+Binary files a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/libkern-3NU7KOXLO3OC0.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/os_object-1N0JTG98QGNJ6.pcm b/cache/macos/swift-module-cache/JGUJRRG1ZQ57/os_object-1N0JTG98QGNJ6.pcm
+deleted file mode 100644
+index 645e6f6..0000000
+Binary files a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/os_object-1N0JTG98QGNJ6.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/os_workgroup-1N0JTG98QGNJ6.pcm b/cache/macos/swift-module-cache/JGUJRRG1ZQ57/os_workgroup-1N0JTG98QGNJ6.pcm
+deleted file mode 100644
+index 764e9d0..0000000
+Binary files a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/os_workgroup-1N0JTG98QGNJ6.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/ptrauth-1L1O58CTK9GFM.pcm b/cache/macos/swift-module-cache/JGUJRRG1ZQ57/ptrauth-1L1O58CTK9GFM.pcm
+deleted file mode 100644
+index f3adddd..0000000
+Binary files a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/ptrauth-1L1O58CTK9GFM.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/ptrcheck-1L1O58CTK9GFM.pcm b/cache/macos/swift-module-cache/JGUJRRG1ZQ57/ptrcheck-1L1O58CTK9GFM.pcm
+deleted file mode 100644
+index 03a81f7..0000000
+Binary files a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/ptrcheck-1L1O58CTK9GFM.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/simd-3QPFEGJPHQ8AW.pcm b/cache/macos/swift-module-cache/JGUJRRG1ZQ57/simd-3QPFEGJPHQ8AW.pcm
+deleted file mode 100644
+index 94b3702..0000000
+Binary files a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/simd-3QPFEGJPHQ8AW.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/string_h-2IPUJ4ULX54T7.pcm b/cache/macos/swift-module-cache/JGUJRRG1ZQ57/string_h-2IPUJ4ULX54T7.pcm
+deleted file mode 100644
+index 9544fdc..0000000
+Binary files a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/string_h-2IPUJ4ULX54T7.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/sys_types-3PUA8QSROK03B.pcm b/cache/macos/swift-module-cache/JGUJRRG1ZQ57/sys_types-3PUA8QSROK03B.pcm
+deleted file mode 100644
+index d0762d0..0000000
+Binary files a/cache/macos/swift-module-cache/JGUJRRG1ZQ57/sys_types-3PUA8QSROK03B.pcm and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/MediaToolbox-128414NH8EQFB.swiftmodule b/cache/macos/swift-module-cache/MediaToolbox-128414NH8EQFB.swiftmodule
+deleted file mode 100644
+index cd13ab1..0000000
+Binary files a/cache/macos/swift-module-cache/MediaToolbox-128414NH8EQFB.swiftmodule and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/Metal-2RZHZEH7DOOI5.swiftmodule b/cache/macos/swift-module-cache/Metal-2RZHZEH7DOOI5.swiftmodule
+deleted file mode 100644
+index 252d94a..0000000
+Binary files a/cache/macos/swift-module-cache/Metal-2RZHZEH7DOOI5.swiftmodule and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/OSLog-9P98V94T2OIG.swiftmodule b/cache/macos/swift-module-cache/OSLog-9P98V94T2OIG.swiftmodule
+deleted file mode 100644
+index 25dc42f..0000000
+Binary files a/cache/macos/swift-module-cache/OSLog-9P98V94T2OIG.swiftmodule and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/ObjectiveC-23IFVPYGAQUWL.swiftmodule b/cache/macos/swift-module-cache/ObjectiveC-23IFVPYGAQUWL.swiftmodule
+deleted file mode 100644
+index 00ee3d0..0000000
+Binary files a/cache/macos/swift-module-cache/ObjectiveC-23IFVPYGAQUWL.swiftmodule and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/Observation-2OCQYYZH5LAY1.swiftmodule b/cache/macos/swift-module-cache/Observation-2OCQYYZH5LAY1.swiftmodule
+deleted file mode 100644
+index c75b9bd..0000000
+Binary files a/cache/macos/swift-module-cache/Observation-2OCQYYZH5LAY1.swiftmodule and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/QuartzCore-16LRLBR91GQOT.swiftmodule b/cache/macos/swift-module-cache/QuartzCore-16LRLBR91GQOT.swiftmodule
+deleted file mode 100644
+index edfe4dc..0000000
+Binary files a/cache/macos/swift-module-cache/QuartzCore-16LRLBR91GQOT.swiftmodule and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/ScreenCaptureKit-1XJV7DGEL7PLD.swiftmodule b/cache/macos/swift-module-cache/ScreenCaptureKit-1XJV7DGEL7PLD.swiftmodule
+deleted file mode 100644
+index c22fb8f..0000000
+Binary files a/cache/macos/swift-module-cache/ScreenCaptureKit-1XJV7DGEL7PLD.swiftmodule and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/Spatial-2WOZMQT6JO2FR.swiftmodule b/cache/macos/swift-module-cache/Spatial-2WOZMQT6JO2FR.swiftmodule
+deleted file mode 100644
+index f2c97cd..0000000
+Binary files a/cache/macos/swift-module-cache/Spatial-2WOZMQT6JO2FR.swiftmodule and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/Swift-1YTHW9Q29VREM.swiftmodule b/cache/macos/swift-module-cache/Swift-1YTHW9Q29VREM.swiftmodule
+deleted file mode 100644
+index 4c35848..0000000
+Binary files a/cache/macos/swift-module-cache/Swift-1YTHW9Q29VREM.swiftmodule and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/SwiftUICore-2N4BVJUP4YFQX.swiftmodule b/cache/macos/swift-module-cache/SwiftUICore-2N4BVJUP4YFQX.swiftmodule
+deleted file mode 100644
+index f375e95..0000000
+Binary files a/cache/macos/swift-module-cache/SwiftUICore-2N4BVJUP4YFQX.swiftmodule and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/Symbols-1Z1CQ9QG1GBJM.swiftmodule b/cache/macos/swift-module-cache/Symbols-1Z1CQ9QG1GBJM.swiftmodule
+deleted file mode 100644
+index 61633a7..0000000
+Binary files a/cache/macos/swift-module-cache/Symbols-1Z1CQ9QG1GBJM.swiftmodule and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/Synchronization-2YNNUMJOPWS2T.swiftmodule b/cache/macos/swift-module-cache/Synchronization-2YNNUMJOPWS2T.swiftmodule
+deleted file mode 100644
+index 79a29d6..0000000
+Binary files a/cache/macos/swift-module-cache/Synchronization-2YNNUMJOPWS2T.swiftmodule and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/System-3U4NXKP27Z7VF.swiftmodule b/cache/macos/swift-module-cache/System-3U4NXKP27Z7VF.swiftmodule
+deleted file mode 100644
+index c2165c9..0000000
+Binary files a/cache/macos/swift-module-cache/System-3U4NXKP27Z7VF.swiftmodule and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/UniformTypeIdentifiers-1T7GLV112PWDO.swiftmodule b/cache/macos/swift-module-cache/UniformTypeIdentifiers-1T7GLV112PWDO.swiftmodule
+deleted file mode 100644
+index 84bbb76..0000000
+Binary files a/cache/macos/swift-module-cache/UniformTypeIdentifiers-1T7GLV112PWDO.swiftmodule and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/VideoToolbox-12KD00KJEDMO9.swiftmodule b/cache/macos/swift-module-cache/VideoToolbox-12KD00KJEDMO9.swiftmodule
+deleted file mode 100644
+index 3956cbd..0000000
+Binary files a/cache/macos/swift-module-cache/VideoToolbox-12KD00KJEDMO9.swiftmodule and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/XPC-3IRNJKOFHQ3KL.swiftmodule b/cache/macos/swift-module-cache/XPC-3IRNJKOFHQ3KL.swiftmodule
+deleted file mode 100644
+index 92e8382..0000000
+Binary files a/cache/macos/swift-module-cache/XPC-3IRNJKOFHQ3KL.swiftmodule and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/_Builtin_float-28ISFJMKJF1XB.swiftmodule b/cache/macos/swift-module-cache/_Builtin_float-28ISFJMKJF1XB.swiftmodule
+deleted file mode 100644
+index 8381f24..0000000
+Binary files a/cache/macos/swift-module-cache/_Builtin_float-28ISFJMKJF1XB.swiftmodule and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/_Concurrency-P6J3YP7SDNKQ.swiftmodule b/cache/macos/swift-module-cache/_Concurrency-P6J3YP7SDNKQ.swiftmodule
+deleted file mode 100644
+index 6706c85..0000000
+Binary files a/cache/macos/swift-module-cache/_Concurrency-P6J3YP7SDNKQ.swiftmodule and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/_DarwinFoundation1-I81IGTE1SDVK.swiftmodule b/cache/macos/swift-module-cache/_DarwinFoundation1-I81IGTE1SDVK.swiftmodule
+deleted file mode 100644
+index f977319..0000000
+Binary files a/cache/macos/swift-module-cache/_DarwinFoundation1-I81IGTE1SDVK.swiftmodule and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/_DarwinFoundation2-1549YIADVQAUL.swiftmodule b/cache/macos/swift-module-cache/_DarwinFoundation2-1549YIADVQAUL.swiftmodule
+deleted file mode 100644
+index dde1c4b..0000000
+Binary files a/cache/macos/swift-module-cache/_DarwinFoundation2-1549YIADVQAUL.swiftmodule and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/_DarwinFoundation3-2Q0MRXPB85FOM.swiftmodule b/cache/macos/swift-module-cache/_DarwinFoundation3-2Q0MRXPB85FOM.swiftmodule
+deleted file mode 100644
+index 8623df0..0000000
+Binary files a/cache/macos/swift-module-cache/_DarwinFoundation3-2Q0MRXPB85FOM.swiftmodule and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/_StringProcessing-3GBAWZJTRD34P.swiftmodule b/cache/macos/swift-module-cache/_StringProcessing-3GBAWZJTRD34P.swiftmodule
+deleted file mode 100644
+index 9366e8b..0000000
+Binary files a/cache/macos/swift-module-cache/_StringProcessing-3GBAWZJTRD34P.swiftmodule and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/modules.timestamp b/cache/macos/swift-module-cache/modules.timestamp
+deleted file mode 100644
+index e69de29..0000000
+diff --git a/cache/macos/swift-module-cache/os-3K0OGW6A0XV81.swiftmodule b/cache/macos/swift-module-cache/os-3K0OGW6A0XV81.swiftmodule
+deleted file mode 100644
+index 5fe9c08..0000000
+Binary files a/cache/macos/swift-module-cache/os-3K0OGW6A0XV81.swiftmodule and /dev/null differ
+diff --git a/cache/macos/swift-module-cache/simd-2RL2JT9411JWE.swiftmodule b/cache/macos/swift-module-cache/simd-2RL2JT9411JWE.swiftmodule
+deleted file mode 100644
+index d6b0561..0000000
+Binary files a/cache/macos/swift-module-cache/simd-2RL2JT9411JWE.swiftmodule and /dev/null differ
+-- 
+2.56.1
+

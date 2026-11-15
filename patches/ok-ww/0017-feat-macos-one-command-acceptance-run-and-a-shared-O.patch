@@ -1,0 +1,383 @@
+From 366faabbdd600c5640447087fbf24b404a5430f1 Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Sun, 4 Oct 2026 20:21:11 +0800
+Subject: [PATCH 17/48] feat(macos): one-command acceptance run and a shared
+ OCR UI driver
+
+macos_acceptance.py does the whole loop a user would: pre-flight (the same doctor
+checks), optional OCR navigation to a tacet field or a world boss, a timed farm run
+and then the soak verdict (echoes and per hour, skipped input, frame stalls, canvas
+decision). macos_ui.py holds the shared driver so the menu-click, farm-echo and
+acceptance scripts navigate identically.
+
+Also restricts the automatic pickup to absorb words: the OCR fallback reacts to any
+prompt, and pressing F in front of an NPC would open a dialog.
+---
+ scripts/macos_acceptance.py | 152 +++++++++++++++++++++++++++++++++++
+ scripts/macos_ui.py         | 155 ++++++++++++++++++++++++++++++++++++
+ src/task/BaseWWTask.py      |  13 ++-
+ 3 files changed, 317 insertions(+), 3 deletions(-)
+ create mode 100644 scripts/macos_acceptance.py
+ create mode 100644 scripts/macos_ui.py
+
+diff --git a/scripts/macos_acceptance.py b/scripts/macos_acceptance.py
+new file mode 100644
+index 0000000..0c202dc
+--- /dev/null
++++ b/scripts/macos_acceptance.py
+@@ -0,0 +1,152 @@
++#!/usr/bin/env python3
++"""One command acceptance run for the macOS port.
++
++Does what a user would do by hand, in the order that matters, and ends with the
++pass/fail numbers instead of a wall of logs:
++
++1. pre-flight: the same doctor checks the launcher runs (permissions, window,
++   capture, canvas)
++2. optional navigation to a farm spot, driven by OCR because several of ok-ww's
++   menu templates are older than the installed client
++3. a timed farm run of the real task stack
++4. a verdict from the logs: echoes absorbed and per hour, skipped input, frame
++   stalls, canvas decision
++
++    ../.venv/bin/python scripts/macos_acceptance.py --minutes 30 --target domain
++    ../.venv/bin/python scripts/macos_acceptance.py --minutes 30 --target boss
++    ../.venv/bin/python scripts/macos_acceptance.py --minutes 30 --target none   # farm here
++"""
++
++from __future__ import annotations
++
++import argparse
++import subprocess
++import sys
++import threading
++import time
++from pathlib import Path
++
++APP_DIR = Path(__file__).resolve().parents[1]
++REPO_ROOT = APP_DIR.parent
++for _candidate in (REPO_ROOT / 'ok-script', APP_DIR, APP_DIR / 'scripts'):
++    if str(_candidate) not in sys.path:
++        sys.path.insert(0, str(_candidate))
++
++import config as okww_config  # noqa: E402
++
++
++def parse_args():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument('--minutes', type=float, default=30.0)
++    parser.add_argument('--target', choices=('none', 'domain', 'boss'), default='none')
++    parser.add_argument('--task', default='FarmEchoTask')
++    parser.add_argument('--skip-preflight', action='store_true')
++    parser.add_argument('--log', type=Path, default=APP_DIR / 'logs' / 'ok-script.log')
++    return parser.parse_args()
++
++
++def preflight(seconds: float = 2.0) -> bool:
++    print('① 自检…')
++    completed = subprocess.run(
++        [sys.executable, str(APP_DIR / 'scripts' / 'macos_doctor.py'), '--seconds', str(seconds)],
++        capture_output=True, text=True, cwd=str(APP_DIR))
++    output = (completed.stdout or '') + (completed.stderr or '')
++    verdict = [line for line in output.splitlines() if line.startswith('结论')]
++    blockers = [line for line in output.splitlines() if line.strip().startswith('❌')]
++    print('   ' + (verdict[0] if verdict else '自检没有输出结论'))
++    for line in blockers[:6]:
++        print('   ' + line.strip())
++    if any('未授权' in line for line in blockers):
++        print('   先按自检提示授权后重跑')
++        return False
++    return True
++
++
++def navigate(target: str) -> bool:
++    if target == 'none':
++        print('② 不导航（就在当前位置刷）')
++        return True
++    print(f'② OCR 导航到{"无音区" if target == "domain" else "世界 boss"}…')
++    from macos_ui import Driver
++
++    driver = Driver.open()
++    try:
++        ok = driver.enter_tacet_field() if target == 'domain' else driver.enter_boss_challenge()
++    finally:
++        driver.close()
++    print('   ' + ('✅ 已就位' if ok else '⚠️  没确认到位，仍然继续（任务自己会再找）'))
++    return True
++
++
++def farm(args, started_at: float) -> None:
++    print(f'③ 开始挂机 {args.minutes:.0f} 分钟（任务 {args.task}，F9 / 左上角可随时停）')
++    from ok import og, run_task
++
++    # run_task builds its own headless app; creating one here as well leaves two apps
++    # fighting over the executor state (the task then never leaves the paused state).
++    def run():
++        try:
++            run_task(dict(okww_config.config), task=args.task)
++        except BaseException as error:  # noqa: BLE001
++            print(f'   任务提前结束: {type(error).__name__}: {error}')
++
++    thread = threading.Thread(target=run, name='acceptance', daemon=True)
++    thread.start()
++
++    deadline = started_at + args.minutes * 60
++    last = 0.0
++    while time.time() < deadline and thread.is_alive():
++        time.sleep(2)
++        if time.time() - last >= 60:
++            last = time.time()
++            echoes = read_echoes(args.log, started_at)
++            print(f'   t={(time.time() - started_at) / 60:5.1f} 分钟  已吸声骸 {len(echoes)} 个'
++                  + (f'  最近：{echoes[-1].strip()[-60:]}' if echoes else ''))
++
++    if thread.is_alive():
++        executor = getattr(og, 'executor', None)
++        if executor is not None:
++            executor.stop()
++        thread.join(timeout=10)
++
++
++def read_echoes(log_path: Path, started_at: float) -> list[str]:
++    if not log_path.is_file():
++        return []
++    stamp = time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(started_at))
++    return [line for line in log_path.read_text(encoding='utf-8', errors='ignore').splitlines()
++            if line[:19] >= stamp and 'echo collected' in line]
++
++
++def verdict(since: str) -> None:
++    print('④ 验收判定…')
++    completed = subprocess.run(
++        [sys.executable, str(APP_DIR / 'scripts' / 'soak_report.py'), '--since', since],
++        capture_output=True, text=True, cwd=str(APP_DIR))
++    print(completed.stdout or completed.stderr)
++
++
++def main() -> int:
++    args = parse_args()
++    started_at = time.time()
++    since = time.strftime('%H:%M:%S', time.localtime(started_at))
++
++    if not args.skip_preflight and not preflight():
++        return 1
++    navigate(args.target)
++    farm(args, started_at)
++    verdict(since)
++
++    echoes = read_echoes(args.log, started_at)
++    print('=' * 62)
++    if len(echoes) >= 10:
++        print(f'🎉 验收通过：{args.minutes:.0f} 分钟内吸到 {len(echoes)} 个声骸')
++    elif echoes:
++        print(f'⚠️  吸到 {len(echoes)} 个声骸，不足 10 个（延长时长或换掉落更高的目标）')
++    else:
++        print('❌ 本次没有声骸记录：确认已经进到副本/boss 场地并且完成了击杀')
++    return 0 if len(echoes) >= 10 else 1
++
++
++if __name__ == '__main__':
++    raise SystemExit(main())
+diff --git a/scripts/macos_ui.py b/scripts/macos_ui.py
+new file mode 100644
+index 0000000..04faee8
+--- /dev/null
++++ b/scripts/macos_ui.py
+@@ -0,0 +1,155 @@
++"""Shared OCR driven UI driver for the macOS helper scripts.
++
++Several of ok-ww's menu templates are older than the installed client, so menu
++navigation here reads the screen with the same OCR engine the tasks use (measured
++1.00 confidence on the Chinese UI) and clicks by text. The canvas -> frame -> window
++point -> global point conversion stays the one the tasks use, so every click goes
++through the same code path that the real tasks exercise.
++"""
++
++from __future__ import annotations
++
++import os
++import sys
++import time
++from pathlib import Path
++
++APP_DIR = Path(__file__).resolve().parents[1]
++REPO_ROOT = APP_DIR.parent
++for _candidate in (REPO_ROOT / 'ok-script', APP_DIR):
++    if str(_candidate) not in sys.path:
++        sys.path.insert(0, str(_candidate))
++os.chdir(APP_DIR)
++
++# (label, key to press first, text to click, seconds to wait afterwards)
++TACET_FIELD_STEPS = (
++    ('打开图鉴', 'f2', None, 2.5),
++    ('进入无音清剿页', None, '无音清剿', 2.5),
++    ('选择副本', None, '直接挑战', 3.0),
++    ('开始挑战', None, '开启挑战', 14.0),
++)
++BOSS_CHALLENGE_STEPS = (
++    ('打开图鉴', 'f2', None, 2.5),
++    ('进入讨伐强敌页', None, '讨伐强敌', 2.5),
++    ('选择首领', None, '直接挑战', 3.5),
++    ('开始挑战', None, '开启挑战', 15.0),
++)
++TACET_FIELD_HINT = '清理无音区'
++BOSS_ARENA_HINTS = ('击败敌人', '讨伐', 'Lv.')
++
++
++def ocr_items(lib, frame):
++    result = lib.ocr(frame)
++    items = (result[0] if result and isinstance(result[0], list) and result[0]
++             and isinstance(result[0][0], (list, tuple)) else result)
++    parsed = []
++    for item in items or []:
++        try:
++            box, (text, score) = item[0], item[1]
++        except (IndexError, TypeError, ValueError):
++            continue
++        parsed.append((str(text), float(score),
++                       (sum(point[0] for point in box) / 4, sum(point[1] for point in box) / 4)))
++    return parsed
++
++
++class Driver:
++    """Capture one frame at a time and act on it by reading text."""
++
++    def __init__(self, manager, helper, ocr_lib):
++        self.manager = manager
++        self.capture = manager.capture_method
++        self.window = manager.hwnd_window
++        self.helper = helper
++        self.library = ocr_lib
++
++    @classmethod
++    def open(cls):
++        from ok.device.DeviceManager import DeviceManager
++        from ok.platform.macos.helper import MacOSHelper
++        from ok.util.handler import ExitEvent
++        from onnxocr.onnx_paddleocr import ONNXPaddleOcr
++
++        import config as okww_config
++
++        exit_event = ExitEvent()
++        manager = DeviceManager(okww_config.config, exit_event=exit_event)
++        manager.do_refresh(True)
++        manager.do_start(notify=False)
++        driver = cls(manager, MacOSHelper(), ONNXPaddleOcr(use_npu=False, use_openvino=False))
++        driver.exit_event = exit_event
++        return driver
++
++    def close(self):
++        self.manager.close()
++        self.window.stop()
++        self.exit_event.set()
++
++    def frame(self):
++        frame = None
++        for _ in range(6):
++            frame = self.capture.do_get_frame()
++        return frame
++
++    def texts(self, frame=None):
++        return ocr_items(self.library, frame if frame is not None else self.frame())
++
++    def find(self, needle, frame=None, min_score=0.5):
++        matches = [item for item in self.texts(frame)
++                   if needle in item[0] and item[1] >= min_score]
++        if not matches:
++            return None
++        matches.sort(key=lambda item: -item[1])
++        return matches[0]
++
++    def press(self, key, wait=1.0):
++        self.window.bring_to_front()
++        time.sleep(0.3)
++        self.helper.run('key', 'press', key, 25, timeout=5)
++        time.sleep(wait)
++
++    def click(self, needle, wait=1.5, frame=None):
++        match = self.find(needle, frame=frame)
++        if match is None:
++            return False
++        text, score, (canvas_x, canvas_y) = match
++        global_x, global_y = self.capture.get_abs_cords(canvas_x, canvas_y)
++        self.window.bring_to_front()
++        time.sleep(0.3)
++        self.helper.run('mouse', 'click', global_x, global_y, 'left', 30, timeout=5)
++        print(f'    点击「{text}」({score:.2f}) 画布({canvas_x:.0f},{canvas_y:.0f}) → 全局({global_x:.0f},{global_y:.0f})')
++        time.sleep(wait)
++        return True
++
++    def run_steps(self, steps, success_check, label: str) -> bool:
++        if success_check():
++            print(f'  {label}：已经在目标场景里，跳过')
++            return True
++        for step_label, key, text, wait in steps:
++            print(f'  {step_label}…')
++            if key:
++                self.press(key, wait=wait)
++            if text and not self.click(text, wait=wait):
++                print(f'    找不到「{text}」')
++                return False
++        return success_check()
++
++    def in_tacet_field(self):
++        return self.find(TACET_FIELD_HINT) is not None
++
++    def in_boss_arena(self):
++        """True once the boss arena is showing (it carries a 「击败敌人」 objective)."""
++        texts = [text for text, score, _ in self.texts() if score >= 0.5]
++        if any('素材获取' in text or '培养目标' in text for text in texts):
++            return False
++        return any('击败敌人' in text for text in texts)
++
++    def enter_tacet_field(self):
++        return self.run_steps(TACET_FIELD_STEPS, self.in_tacet_field, '无音区')
++
++    def enter_boss_challenge(self):
++        return self.run_steps(BOSS_CHALLENGE_STEPS, self.in_boss_arena, '世界 boss')
++
++    def list_texts(self):
++        for text, score, (cx, cy) in self.texts():
++            print(f'  {score:4.2f}  ({cx:5.0f},{cy:5.0f})  {text}')
+diff --git a/src/task/BaseWWTask.py b/src/task/BaseWWTask.py
+index 163ccfa..171c7c5 100644
+--- a/src/task/BaseWWTask.py
++++ b/src/task/BaseWWTask.py
+@@ -121,8 +121,15 @@ class BaseWWTask(BaseTask):
+         return f_search_box
+ 
+     # Labels that appear next to the interaction badge in the Chinese client.
+-    _F_PROMPT_PATTERN = re.compile('吸收|调查|拾取|开启|采集|领取|挑战|进入|传送|查看|对话|'
++    _F_PROMPT_PATTERN = re.compile('吸收|调查|拾取|开启|采集|领取|挑战|进入|传送|查看|'
+                                    'Absorb|Investigate|Pick|Collect|Open|Claim|Enter', re.IGNORECASE)
++    # Pressing F at a chest or a herb is harmless, but F in front of an NPC opens a
++    # dialog, so the automatic pickup only reacts to these words.
++    PICK_UP_TEXT = ['吸收', 'Absorb']
++
++    def pick_up_text(self):
++        """The words that mean "absorb this drop" in the configured language."""
++        return self.config.get('Pick Up White List') or self.PICK_UP_TEXT
+ 
+     def find_pick_up_f(self, box=None, target_text=None):
+         """Return (box, from_ocr) for the interaction prompt badge.
+@@ -639,7 +646,7 @@ class BaseWWTask(BaseTask):
+                 return True
+ 
+     def pick_f(self, handle_claim=True):
+-        if self.find_pick_up_f(target_text=self.config.get('Pick Up White List'))[0]:
++        if self.find_pick_up_f(target_text=self.pick_up_text())[0]:
+             self.send_key('f', after_sleep=1)
+             if not handle_claim:
+                 return True
+@@ -648,7 +655,7 @@ class BaseWWTask(BaseTask):
+                 return True
+ 
+     def is_pick_f(self):
+-        f = self.find_pick_up_f(target_text=self.config.get('Pick Up White List'))[0]
++        f = self.find_pick_up_f(target_text=self.pick_up_text())[0]
+         if not f:
+             return False
+         dialog_search = f.copy(x_offset=f.width * 3, width_offset=f.width * 1.8, height_offset=f.height * 2,
+-- 
+2.56.1
+

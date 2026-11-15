@@ -1,0 +1,72 @@
+From c3799d159e83a06fd9d366304a1c66cb40191246 Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Sun, 4 Oct 2026 21:15:27 +0800
+Subject: [PATCH 21/35] fix(macos): keep the window tracker and capture alive
+ through failures
+
+A single helper timeout killed the window polling thread, which left window_id
+pointing at a window that no longer existed (measured: the capture kept retrying the
+dead id 4825 while the real window was 4819, 30 failures in a row, and the run could
+not start). The poll loop now survives exceptions, and repeated capture failures
+re-select the window synchronously and log the id change.
+---
+ ok/device/capture_methods/macos_cgwindow.py | 16 +++++++++++++++-
+ ok/platform/macos/window.py                 |  8 +++++++-
+ 2 files changed, 22 insertions(+), 2 deletions(-)
+
+diff --git a/ok/device/capture_methods/macos_cgwindow.py b/ok/device/capture_methods/macos_cgwindow.py
+index 074d8af..c66cd19 100644
+--- a/ok/device/capture_methods/macos_cgwindow.py
++++ b/ok/device/capture_methods/macos_cgwindow.py
+@@ -88,7 +88,8 @@ class CGWindowListCaptureMethod(MacCanvasMapping, BaseCaptureMethod):
+             time.sleep(interval - elapsed)
+         self._last_capture_at = time.monotonic()
+ 
+-        native = capture_window_image(self.mac_window.window_id)
++        failed_id = self.mac_window.window_id
++        native = capture_window_image(failed_id)
+         if native is None:
+             self._capture_failures += 1
+             if self._capture_failures in (1, 30, 300):
+@@ -101,6 +102,19 @@ class CGWindowListCaptureMethod(MacCanvasMapping, BaseCaptureMethod):
+                 ensure = getattr(self.mac_window, 'ensure_foreground', None)
+                 if callable(ensure):
+                     ensure(1.0)
++            if self._capture_failures in (5, 25, 100):
++                # The tracked id may be a window that has since gone away (a startup
++                # or splash window): re-select synchronously instead of waiting for
++                # the poll, and keep the log honest about which id is being tried.
++                refresh = getattr(self.mac_window, 'do_update_window_size', None)
++                if callable(refresh):
++                    try:
++                        refresh()
++                    except Exception as error:  # noqa: BLE001
++                        logger.debug(f'window re-selection failed: {error}')
++                    if self.mac_window.window_id != failed_id:
++                        logger.info(f'capture target changed {failed_id} -> '
++                                    f'{self.mac_window.window_id}, retrying')
+             return self._latest_frame
+ 
+         self._capture_failures = 0
+diff --git a/ok/platform/macos/window.py b/ok/platform/macos/window.py
+index 0e8bf9f..732c81b 100644
+--- a/ok/platform/macos/window.py
++++ b/ok/platform/macos/window.py
+@@ -278,7 +278,13 @@ class MacWindow:
+ 
+     def update_window_size(self):
+         while not self.app_exit_event.is_set() and not self.stop_event.is_set():
+-            self.do_update_window_size()
++            try:
++                self.do_update_window_size()
++            except Exception as error:  # noqa: BLE001 - the tracker must never die
++                # A single helper timeout used to kill this thread, which left
++                # window_id pointing at a window that no longer existed and made
++                # every later capture fail with "returned no image".
++                logger.warning(f'macOS window refresh failed, retrying: {error}')
+             self.stop_event.wait(self.poll_interval)
+ 
+     def get_abs_cords(self, x: float, y: float) -> tuple[float, float]:
+-- 
+2.56.1
+

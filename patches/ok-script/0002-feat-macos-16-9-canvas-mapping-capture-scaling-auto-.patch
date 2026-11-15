@@ -1,0 +1,1293 @@
+From 129df65a2f28ddd72f8503f129b1281e7bc95052 Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Sun, 4 Oct 2026 18:01:32 +0800
+Subject: [PATCH 02/35] feat(macos): 16:9 canvas mapping, capture scaling, auto
+ focus and stop controls
+
+- capture: capture_scale (points vs Retina pixels) + canvas modes
+  (auto/crop_bars/pad_16_9/none) with stable priming and inverse click mapping
+- window: ensure_foreground() re-activates the game, throttled, config gated
+- interaction: all input gates refocus first, skip only when refocus fails
+- control: corner failsafe + optional F9 hotkey (CGEventTap) to stop/toggle
+- start_controller: activate the game window before a task starts
+- process: POSIX single-instance lock (fcntl) replacing the Win32 mutex
+- tests: canvas/refocus/stop-control coverage (38 passing)
+---
+ ok/__init__.py                         |  36 ++++
+ ok/core/start_controller.py            |  18 ++
+ ok/device/DeviceManager.py             |   3 +
+ ok/device/capture_methods/macos.py     | 261 +++++++++++++++++++++++--
+ ok/device/interaction_methods/macos.py |  40 +++-
+ ok/platform/macos/control.py           | 203 +++++++++++++++++++
+ ok/platform/macos/native_helper.swift  |  37 ++--
+ ok/platform/macos/window.py            |  23 +++
+ ok/util/process.py                     |  69 +++++++
+ tests/test_macos_backend.py            | 225 ++++++++++++++++++++-
+ 10 files changed, 865 insertions(+), 50 deletions(-)
+ create mode 100644 ok/platform/macos/control.py
+
+diff --git a/ok/__init__.py b/ok/__init__.py
+index 8ad7902..3074b1b 100644
+--- a/ok/__init__.py
++++ b/ok/__init__.py
+@@ -1095,9 +1095,45 @@ class OK:
+                                       trigger_tasks=self.config.get('trigger_tasks', []),
+                                       scene=self.config.get('scene'))
+         og.executor = self.task_executor
++        self.install_platform_stop_controls()
+         logger.info(f"do_init, end")
+         return True
+ 
++    def install_platform_stop_controls(self):
++        """Start the macOS stop controls (hotkey / corner failsafe) if configured.
++
++        The game owns the foreground while a task runs, so the Qt Stop button is
++        unreachable; the platform layer needs its own way out.
++        """
++        if sys.platform != "darwin":
++            return None
++        try:
++            from ok.platform.macos.control import install_stop_controls
++        except ImportError as error:
++            logger.info(f'macOS stop controls unavailable: {error}')
++            return None
++
++        def stop_running_task():
++            executor = getattr(og, "executor", None)
++            if executor is not None and not executor.paused:
++                executor.pause()
++
++        def toggle_running_task():
++            executor = getattr(og, "executor", None)
++            if executor is None:
++                return
++            if executor.paused:
++                controller = getattr(getattr(og, "app", None), "start_controller", None)
++                if controller is not None:
++                    logger.info('macOS stop hotkey: starting the task again')
++                    controller.start()
++            else:
++                executor.pause()
++
++        self.stop_controller = install_stop_controls(
++            self.config, self.exit_event, stop_running_task, toggle_running_task)
++        return self.stop_controller
++
+     def wait_task(self, task=None):
+         try:
+             while not self.exit_event.is_set():
+diff --git a/ok/core/start_controller.py b/ok/core/start_controller.py
+index cd85f3e..d0a16f5 100644
+--- a/ok/core/start_controller.py
++++ b/ok/core/start_controller.py
+@@ -121,6 +121,7 @@ class StartController:
+             for task in tasks_to_enable:
+                 self._mark_task_enabled(task)
+ 
++            self.focus_game_window()
+             og.executor.start()
+             communicate.starting_emulator.emit(True, None, 0)
+             return True
+@@ -129,6 +130,23 @@ class StartController:
+             communicate.starting_emulator.emit(True, self.tr(f'Start failed: {e}'), 0)
+             return False
+ 
++    def focus_game_window(self):
++        """Activate the game before the task starts.
++
++        macOS input is foreground-only, so a task started from the GUI would run
++        against a window that does not own the foreground and silently skip every
++        click and key press.
++        """
++        if sys.platform != "darwin":
++            return False
++        window = getattr(getattr(og, "device_manager", None), "hwnd_window", None)
++        if window is None or not getattr(window, "exists", False):
++            return False
++        if window.is_foreground():
++            return True
++        logger.info('focusing the game window before the task starts')
++        return window.bring_to_front()
++
+     def _wait_until_device_ready(self, refresh_first=True):
+         wait_until = time.time() + self.start_timeout
+         first_check = True
+diff --git a/ok/device/DeviceManager.py b/ok/device/DeviceManager.py
+index 9b12584..632db7c 100644
+--- a/ok/device/DeviceManager.py
++++ b/ok/device/DeviceManager.py
+@@ -139,6 +139,7 @@ class DeviceManager:
+                 owner_name=self.macos_capture_config.get("owner_name"),
+                 global_config=self.global_config,
+                 device_manager=self,
++                auto_focus=self.macos_capture_config.get("auto_focus", True),
+             )
+             self.win_interaction_class = MacForegroundInteraction
+         else:
+@@ -717,6 +718,8 @@ class DeviceManager:
+                 self.hwnd_window,
+                 self.exit_event,
+                 fps=self.macos_capture_config.get("fps", 30),
++                capture_scale=self.macos_capture_config.get("capture_scale", 0),
++                canvas_mode=self.macos_capture_config.get("canvas", "auto"),
+             )
+         if self.interaction:
+             self.interaction.capture = self.capture_method
+diff --git a/ok/device/capture_methods/macos.py b/ok/device/capture_methods/macos.py
+index c80a2e1..cc69ff3 100644
+--- a/ok/device/capture_methods/macos.py
++++ b/ok/device/capture_methods/macos.py
+@@ -42,6 +42,18 @@ class MacScreenCaptureMethod(BaseCaptureMethod):
+     name = "ScreenCaptureKit"
+     description = "Capture a macOS window with Apple's ScreenCaptureKit"
+ 
++    # How many consecutive frames must agree on the canvas mode before it is
++    # locked (a cut-scene fade to black must not lock it in), and the hard cap on
++    # how many frames may be inspected before falling back to the current vote.
++    _CANVAS_STABLE_FRAMES = 3
++    _CANVAS_MAX_PRIME_FRAMES = 30
++    # Frames below this size are not in-game geometry (synthetic test frames,
++    # window thumbnails) and are passed through untouched.
++    _MIN_CANVAS_WIDTH = 320
++    _MIN_CANVAS_HEIGHT = 180
++    # Bars smaller than this are window chrome / rounding, not letterboxing.
++    _MIN_LETTERBOX_BARS = 4
++
+     def __init__(
+         self,
+         mac_window: MacWindow,
+@@ -49,6 +61,8 @@ class MacScreenCaptureMethod(BaseCaptureMethod):
+         *,
+         helper: MacOSHelper | None = None,
+         fps: int = 30,
++        capture_scale: float = 0.0,
++        canvas_mode: str = "auto",
+         first_frame_timeout: float = 5.0,
+         stale_frame_timeout: float = 2.0,
+         interaction_refresh_timeout: float = 1.0,
+@@ -58,6 +72,14 @@ class MacScreenCaptureMethod(BaseCaptureMethod):
+         self.exit_event = exit_event
+         self.helper = helper or mac_window.helper
+         self.fps = max(1, int(fps))
++        # 0 keeps the screen's native pixel density (Retina 2x); 1.0 captures at
++        # point resolution, i.e. the resolution OK-WW's templates are calibrated
++        # against. Template matching cost scales with area, so 1.0 is the
++        # recommended value on 2x displays.
++        self.capture_scale = max(0.0, float(capture_scale or 0.0))
++        # auto | none | crop_bars | pad_16_9 -- see _normalize_content_frame.
++        canvas_mode = (canvas_mode or "auto").strip().lower()
++        self.canvas_mode = canvas_mode if canvas_mode in ("auto", "none", "crop_bars", "pad_16_9") else "auto"
+         self.first_frame_timeout = first_frame_timeout
+         self.stale_frame_timeout = max(0.5, float(stale_frame_timeout))
+         self.interaction_refresh_timeout = max(
+@@ -74,6 +96,7 @@ class MacScreenCaptureMethod(BaseCaptureMethod):
+         self._fps_sample_started = 0.0
+         self._fps_sample_sequence = 0
+         self._reported_stream_fps = False
++        self._logged_geometry = False
+         self._latest_signature: int | None = None
+         self._pending_interaction_at = 0.0
+         self._pending_interaction_sequence = 0
+@@ -83,6 +106,20 @@ class MacScreenCaptureMethod(BaseCaptureMethod):
+         self._last_error = ""
+         self._content_top_rows = 0
+         self._raw_frame_height = 0
++        self._canvas_candidate_size = (0, 0)
++        self._canvas_decision = ""
++        self._canvas_vote = ""
++        self._canvas_vote_streak = 0
++        self._canvas_votes_seen = 0
++        self._canvas_transform = {
++            "mode": "none",
++            "crop_x": 0,
++            "crop_y": 0,
++            "offset_x": 0,
++            "offset_y": 0,
++            "raw_size": (0, 0),
++            "canvas_size": (0, 0),
++        }
+         # Prefer the continuous stream so the configured FPS is real. Startup,
+         # interruption, and stale-frame guards below retain the system utility
+         # as a safe fallback for macOS versions where SCStream is unreliable.
+@@ -105,20 +142,197 @@ class MacScreenCaptureMethod(BaseCaptureMethod):
+         max_border = max(1, min(height // 10, 120))
+         return top if 0 < top <= max_border else 0
+ 
++    def _split_border(self, frame: np.ndarray) -> tuple[int, dict]:
++        """Separate macOS window chrome from game letterboxing.
++
++        A symmetric black band above and below the content is the game's own
++        letterbox; a thin leading band with no matching bottom band is the window
++        frame drawn by the compositor.
++        """
++        bars = self._measure_bars(frame)
++        symmetric = (
++            bars["top"] >= self._MIN_LETTERBOX_BARS
++            and bars["bottom"] >= self._MIN_LETTERBOX_BARS
++        )
++        if not symmetric:
++            chrome = self._detect_top_border(frame)
++            if chrome:
++                bars = self._measure_bars(frame[chrome:, :, :])
++                return chrome, bars
++        return 0, bars
++
+     def _normalize_content_frame(self, frame: np.ndarray) -> np.ndarray:
+-        """Remove the window border while preserving the configured frame size."""
+-        if self._content_top_rows == 0:
+-            self._content_top_rows = self._detect_top_border(frame)
+-        top = self._content_top_rows
+-        self._raw_frame_height = frame.shape[0]
+-        if top == 0:
+-            return frame
+-        content = frame[top:, :, :]
+-        return cv2.resize(
+-            content,
+-            (frame.shape[1], frame.shape[0]),
+-            interpolation=cv2.INTER_LINEAR,
++        """Map the captured window onto the 16:9 canvas the templates expect.
++
++        Modes:
++        * ``none``      -- raw frame, only the macOS window chrome row is removed
++        * ``crop_bars`` -- remove the near-black letterbox bars the game renders
++        * ``pad_16_9``  -- keep all content and pad the width to a 16:9 canvas
++        * ``auto``      -- crop when stable letterbox bars are detected, otherwise pad
++
++        The explicit modes apply immediately. ``auto`` votes over the first frames
++        and locks the winner after ``_CANVAS_STABLE_FRAMES`` agreeing observations
++        (or ``_CANVAS_MAX_PRIME_FRAMES``); until then the current vote is applied,
++        which at worst costs one FeatureSet reload when the sizes differ.
++        """
++        raw_height, raw_width = frame.shape[:2]
++        if (raw_width, raw_height) != self._canvas_candidate_size:
++            self._reset_canvas(raw_width, raw_height)
++
++        # Synthetic and thumbnail-sized frames carry no in-game geometry: leave
++        # them alone instead of padding a test pattern to 16:9.
++        if raw_width < self._MIN_CANVAS_WIDTH or raw_height < self._MIN_CANVAS_HEIGHT:
++            self._canvas_decision = "none"
++            self._canvas_vote = "none"
++            self._canvas_transform = {
++                "mode": "none",
++                "crop_x": 0,
++                "crop_y": 0,
++                "offset_x": 0,
++                "offset_y": 0,
++                "raw_size": (raw_width, raw_height),
++                "canvas_size": (raw_width, raw_height),
++            }
++            return np.ascontiguousarray(frame)
++
++        chrome, bars = self._split_border(frame)
++        self._observe_canvas(frame, chrome, bars)
++
++        decision = self._canvas_decision or self._canvas_vote or "none"
++        crop_x = 0
++        crop_y = chrome
++        crop_bottom = crop_right = 0
++        if decision == "crop_bars":
++            crop_y += bars["top"]
++            crop_x = bars["left"]
++            crop_bottom = bars["bottom"]
++            crop_right = bars["right"]
++
++        content = frame[
++            crop_y:raw_height - crop_bottom,
++            crop_x:raw_width - crop_right,
++            :,
++        ]
++
++        offset_x = offset_y = 0
++        if decision == "pad_16_9":
++            canvas_width = max(content.shape[1], int(round(content.shape[0] * 16 / 9)))
++            if canvas_width > content.shape[1]:
++                canvas = np.zeros((content.shape[0], canvas_width, 3), dtype=content.dtype)
++                offset_x = (canvas_width - content.shape[1]) // 2
++                canvas[:, offset_x:offset_x + content.shape[1]] = content
++                content = canvas
++
++        self._canvas_transform = {
++            "mode": decision,
++            "crop_x": crop_x,
++            "crop_y": crop_y,
++            "offset_x": offset_x,
++            "offset_y": offset_y,
++            "raw_size": (raw_width, raw_height),
++            "canvas_size": (content.shape[1], content.shape[0]),
++        }
++        return np.ascontiguousarray(content)
++
++    def _observe_canvas(self, frame: np.ndarray, chrome: int, bars: dict) -> None:
++        """Pick and lock the canvas mode; explicit modes apply on the first frame."""
++        if self.canvas_mode in ("none", "crop_bars", "pad_16_9"):
++            if self._canvas_decision != self.canvas_mode:
++                self._canvas_decision = self.canvas_mode
++                logger.info(f"ScreenCaptureKit canvas mode forced to {self.canvas_mode}")
++            return
++        if self._canvas_decision:
++            return
++
++        # A fully black frame (fade, load screen) carries no geometry information.
++        if float(frame.mean()) < 5 and self._canvas_votes_seen < self._CANVAS_MAX_PRIME_FRAMES:
++            self._canvas_votes_seen += 1
++            return
++
++        content_height = frame.shape[0] - chrome - bars["top"] - bars["bottom"]
++        content_width = frame.shape[1] - bars["left"] - bars["right"]
++        letterbox = (
++            bars["top"] >= self._MIN_LETTERBOX_BARS
++            and bars["bottom"] >= self._MIN_LETTERBOX_BARS
++            and content_height > 0
++            and abs(content_width / content_height - 16 / 9) < 0.05
+         )
++        frame_ratio = frame.shape[1] / frame.shape[0] if frame.shape[0] else 0
++        already_16_9 = abs(frame_ratio - 16 / 9) < 0.02
++
++        if letterbox:
++            vote = "crop_bars"
++        elif already_16_9:
++            vote = "none"
++        else:
++            vote = "pad_16_9"
++
++        self._canvas_votes_seen += 1
++        if vote == self._canvas_vote:
++            self._canvas_vote_streak += 1
++        else:
++            self._canvas_vote = vote
++            self._canvas_vote_streak = 1
++
++        if self._canvas_vote_streak >= self._CANVAS_STABLE_FRAMES:
++            self._canvas_decision = self._canvas_vote
++            logger.info(
++                "ScreenCaptureKit canvas locked "
++                f"mode={self._canvas_decision} chrome={chrome} bars={bars} "
++                f"frame={frame.shape[1]}x{frame.shape[0]}"
++            )
++        elif self._canvas_votes_seen >= self._CANVAS_MAX_PRIME_FRAMES:
++            self._canvas_decision = self._canvas_vote
++            logger.warning(f"macOS canvas priming timed out, using {self._canvas_decision}")
++
++    def _reset_canvas(self, raw_width: int, raw_height: int) -> None:
++        self._canvas_candidate_size = (raw_width, raw_height)
++        self._content_top_rows = 0
++        self._canvas_decision = ""
++        self._canvas_vote = ""
++        self._canvas_vote_streak = 0
++        self._canvas_votes_seen = 0
++        self._canvas_transform = {
++            "mode": "none",
++            "crop_x": 0,
++            "crop_y": 0,
++            "offset_x": 0,
++            "offset_y": 0,
++            "raw_size": (raw_width, raw_height),
++            "canvas_size": (raw_width, raw_height),
++        }
++
++    @staticmethod
++    def _leading_black_border(means: np.ndarray) -> int:
++        """Count the leading near-black rows/columns in a mean profile."""
++        count = 0
++        for value in means:
++            if value > 2:
++                break
++            count += 1
++        return count
++
++    def _measure_bars(self, frame: np.ndarray) -> dict:
++        if frame.shape[0] <= 1 or frame.shape[1] <= 1:
++            return {"top": 0, "bottom": 0, "left": 0, "right": 0}
++        row_means = frame.mean(axis=(1, 2))
++        col_means = frame.mean(axis=(0, 2))
++        return {
++            "top": self._leading_black_border(row_means),
++            "bottom": self._leading_black_border(row_means[::-1]),
++            "left": self._leading_black_border(col_means),
++            "right": self._leading_black_border(col_means[::-1]),
++        }
++
++    @property
++    def canvas_transform(self) -> dict:
++        return dict(self._canvas_transform)
++
++    def get_abs_cords(self, x, y):
++        transform = self._canvas_transform
++        raw_x = x - transform["offset_x"] + transform["crop_x"]
++        raw_y = y - transform["offset_y"] + transform["crop_y"]
++        return self.mac_window.get_abs_cords(raw_x, raw_y)
+ 
+     @staticmethod
+     def _frame_signature(frame: np.ndarray) -> int:
+@@ -163,9 +377,14 @@ class MacScreenCaptureMethod(BaseCaptureMethod):
+         self.close()
+         stream_fps = self.fps if self._stream_mode == "stream" else min(self.fps, 5)
+         command = self.helper.command(self._stream_mode, window_id, stream_fps)
++        if self.capture_scale > 0:
++            # Extra trailing argument: older helpers ignore it and keep the
++            # native pixel density, newer ones scale the stream on the GPU.
++            command.append(f"{self.capture_scale:g}")
+         logger.info(
+             f"starting ScreenCaptureKit {self._stream_mode} "
+-            f"for window {window_id} at {stream_fps} FPS"
++            f"for window {window_id} at {stream_fps} FPS "
++            f"(capture scale {self.capture_scale or 'native'})"
+         )
+         self._process = subprocess.Popen(
+             command,
+@@ -245,6 +464,13 @@ class MacScreenCaptureMethod(BaseCaptureMethod):
+                 frame = self._normalize_content_frame(frame)
+                 signature = self._frame_signature(frame)
+                 self.mac_window.update_frame_size(width, height)
++                if not self._logged_geometry:
++                    self._logged_geometry = True
++                    logger.info(
++                        f"capturing frame {width}x{height} from a "
++                        f"{self.mac_window.width}x{self.mac_window.height} point window "
++                        f"(aspect {width / height:.3f})"
++                    )
+                 measured_fps = None
+                 with self._frame_condition:
+                     if process is not self._process:
+@@ -512,13 +738,6 @@ class MacScreenCaptureMethod(BaseCaptureMethod):
+     def clickable(self):
+         return self.mac_window.is_foreground()
+ 
+-    def get_abs_cords(self, x, y):
+-        if self._content_top_rows and self._raw_frame_height:
+-            normalized_height = self.height or self._raw_frame_height
+-            content_height = self._raw_frame_height - self._content_top_rows
+-            y = self._content_top_rows + y * content_height / normalized_height
+-        return self.mac_window.get_abs_cords(x, y)
+-
+     def close(self):
+         process = self._process
+         self._process = None
+@@ -530,7 +749,7 @@ class MacScreenCaptureMethod(BaseCaptureMethod):
+                 process.kill()
+                 process.wait(timeout=1)
+         self._stream_window_id = 0
+-        self._content_top_rows = 0
++        self._reset_canvas(0, 0)
+         self._raw_frame_height = 0
+         self._fps_sample_started = 0.0
+         self._fps_sample_sequence = 0
+diff --git a/ok/device/interaction_methods/macos.py b/ok/device/interaction_methods/macos.py
+index e0bb1ec..0424bb9 100644
+--- a/ok/device/interaction_methods/macos.py
++++ b/ok/device/interaction_methods/macos.py
+@@ -325,13 +325,33 @@ class MacForegroundInteraction(BaseInteraction):
+     def clickable(self):
+         return not self.check_clickable or self.mac_window.is_foreground()
+ 
++    def clickable_or_refocus(self, min_interval: float = 2.0) -> bool:
++        """Like clickable(), but first tries to bring the game back to the front.
++
++        Input is skipped when another app owns the foreground, which makes a
++        running task look frozen. Re-activating is throttled inside MacWindow.
++        """
++        if not self.check_clickable:
++            return True
++        if self.mac_window.is_foreground():
++            return True
++        ensure = getattr(self.mac_window, "ensure_foreground", None)
++        if not callable(ensure):
++            # Duck-typed window (tests, third-party backends) without refocusing.
++            return False
++        if not ensure(min_interval):
++            return False
++        # Activation is asynchronous: only trust input once the app really is in
++        # front, otherwise the first events would be delivered to the wrong app.
++        return self.mac_window.is_foreground()
++
+     @staticmethod
+     def _key_name(key) -> str:
+         value = str(key).lower()
+         return KEY_ALIASES.get(value, value)
+ 
+     def _run(self, *arguments, allow_background: bool = False) -> bool:
+-        if not allow_background and not self.clickable():
++        if not allow_background and not self.clickable_or_refocus():
+             logger.info("macOS input skipped because the game is not foreground")
+             return False
+         try:
+@@ -353,7 +373,7 @@ class MacForegroundInteraction(BaseInteraction):
+         key: str = "left",
+         down_time: float = 0,
+     ) -> bool:
+-        if action != "up" and not self.clickable():
++        if action != "up" and not self.clickable_or_refocus():
+             logger.info(
+                 "macOS direct mouse input skipped because the game is not foreground"
+             )
+@@ -379,7 +399,7 @@ class MacForegroundInteraction(BaseInteraction):
+         *,
+         down_time: float = 0,
+     ) -> bool:
+-        if action != "up" and not self.clickable():
++        if action != "up" and not self.clickable_or_refocus():
+             logger.info(
+                 "macOS direct key input skipped because the game is not foreground"
+             )
+@@ -445,7 +465,7 @@ class MacForegroundInteraction(BaseInteraction):
+             self._held_modifiers.discard(name)
+ 
+     def move(self, x, y):
+-        if not self.clickable():
++        if not self.clickable_or_refocus():
+             return
+         abs_x, abs_y = self.capture.get_abs_cords(x, y)
+         self._last_abs_position = (abs_x, abs_y)
+@@ -464,7 +484,7 @@ class MacForegroundInteraction(BaseInteraction):
+         key="left",
+     ):
+         del move_back, name, move
+-        if not self.clickable():
++        if not self.clickable_or_refocus():
+             return
+         abs_x, abs_y = self._resolve_position(x, y)
+         self._last_abs_position = (abs_x, abs_y)
+@@ -491,7 +511,7 @@ class MacForegroundInteraction(BaseInteraction):
+ 
+     def mouse_down(self, x=-1, y=-1, name=None, key="left"):
+         del name
+-        if not self.clickable():
++        if not self.clickable_or_refocus():
+             return
+         abs_x, abs_y = self._resolve_position(x, y)
+         self._last_abs_position = (abs_x, abs_y)
+@@ -514,14 +534,14 @@ class MacForegroundInteraction(BaseInteraction):
+         )
+ 
+     def scroll(self, x, y, scroll_amount):
+-        if not self.clickable():
++        if not self.clickable_or_refocus():
+             return
+         abs_x, abs_y = self.capture.get_abs_cords(x, y)
+         self._last_abs_position = (abs_x, abs_y)
+         self._run("mouse", "scroll", abs_x, abs_y, int(scroll_amount))
+ 
+     def swipe(self, x1, y1, x2, y2, duration, settle_time=0):
+-        if not self.clickable():
++        if not self.clickable_or_refocus():
+             return
+         abs_x1, abs_y1 = self.capture.get_abs_cords(x1, y1)
+         abs_x2, abs_y2 = self.capture.get_abs_cords(x2, y2)
+@@ -542,7 +562,9 @@ class MacForegroundInteraction(BaseInteraction):
+         self._run("text", text)
+ 
+     def should_capture(self):
+-        return self.clickable()
++        # While a task owns the session, keep the game in front instead of
++        # freezing the loop every time another app steals focus.
++        return self.clickable_or_refocus()
+ 
+     def on_run(self):
+         return self.mac_window.bring_to_front()
+diff --git a/ok/platform/macos/control.py b/ok/platform/macos/control.py
+new file mode 100644
+index 0000000..db34156
+--- /dev/null
++++ b/ok/platform/macos/control.py
+@@ -0,0 +1,203 @@
++"""Stop controls for the foreground-only macOS backend.
++
++On Windows the Qt GUI registers a global Start/Stop hotkey through
++``RegisterHotKey``. macOS has no equivalent Win32 call, and while a task runs the
++game owns the foreground, so the GUI cannot be clicked. This module provides two
++independent ways out:
++
++* ``corner_failsafe`` -- polls the cursor and stops when the user slams it into
++  the top-left corner. Needs no permission beyond what input already needs.
++* ``stop_hotkey``     -- a ``CGEventTap`` listening for one function key. The tap
++  is throttled and purely a stop signal, never a keyboard recorder. If macOS
++  denies the tap (Input Monitoring not granted), the corner failsafe remains.
++"""
++
++from __future__ import annotations
++
++import threading
++import time
++
++from ok.util.logger import Logger
++
++logger = Logger.get_logger(__name__)
++
++# Quartz virtual key codes for the keys OK-WW offers in its settings.
++KEY_CODES = {
++    "f9": 101,
++    "f10": 109,
++    "f11": 103,
++    "f12": 111,
++}
++
++CORNER_SIZE = 5
++
++
++class StopController:
++    """Watch for a manual stop request while a task is running."""
++
++    def __init__(self, exit_event, on_stop, *, hotkey: str | None = "F9",
++                 corner_failsafe: bool = True, poll_interval: float = 0.2,
++                 on_hotkey=None):
++        self.exit_event = exit_event
++        self.on_stop = on_stop
++        # The hotkey mirrors the Windows Start/Stop toggle; the corner failsafe
++        # only ever stops, so it cannot restart a task by accident.
++        self.on_hotkey = on_hotkey or on_stop
++        self.hotkey = (hotkey or "").strip().lower() or None
++        self.corner_failsafe = bool(corner_failsafe)
++        self.poll_interval = max(0.05, float(poll_interval))
++        self._stopped = False
++        self._stop_fired = False
++        self._last_hotkey = 0.0
++        self._thread: threading.Thread | None = None
++        self._hotkey_tap = None
++        self._tap_thread: threading.Thread | None = None
++        self.hotkey_active = False
++        self.trigger = ""
++
++    # ------------------------------------------------------------------ lifecycle
++    def start(self) -> None:
++        if self._thread is not None:
++            return
++        if not self.corner_failsafe and not self.hotkey:
++            logger.info("macOS stop controls are disabled")
++            return
++        if self.hotkey:
++            self._start_hotkey_tap()
++        self._thread = threading.Thread(target=self._watch, daemon=True, name="macos-stop-watch")
++        self._thread.start()
++        logger.info(
++            f"macOS stop controls active (hotkey={self.hotkey if self.hotkey_active else None}, "
++            f"corner_failsafe={self.corner_failsafe})"
++        )
++
++    def stop(self) -> None:
++        self._stopped = True
++        if self._hotkey_tap is not None:
++            try:
++                import Quartz
++
++                Quartz.CFMachPortInvalidate(self._hotkey_tap[1])
++            except Exception:  # noqa: BLE001 - teardown must never raise
++                pass
++
++    # ----------------------------------------------------------------- hotkey tap
++    def _start_hotkey_tap(self) -> None:
++        key_code = KEY_CODES.get(self.hotkey)
++        if key_code is None:
++            logger.warning(f"unsupported macOS stop hotkey {self.hotkey!r}, expected one of {list(KEY_CODES)}")
++            self.hotkey = None
++            return
++        try:
++            import Quartz
++        except ImportError:
++            logger.warning("pyobjc Quartz is unavailable; stop hotkey disabled")
++            self.hotkey = None
++            return
++
++        def handler(_proxy, event_type, event, _refcon):
++            if event_type in (Quartz.kCGEventTapDisabledByTimeout, Quartz.kCGEventTapDisabledByUserInput):
++                return event
++            if event_type == Quartz.kCGEventKeyDown:
++                if Quartz.CGEventGetIntegerValueField(event, Quartz.kCGKeyboardEventKeycode) == key_code:
++                    self.request_toggle(f"hotkey {self.hotkey}")
++            return event
++
++        mask = 1 << Quartz.kCGEventKeyDown
++        try:
++            tap = Quartz.CGEventTapCreate(
++                Quartz.kCGSessionEventTap,
++                Quartz.kCGHeadInsertEventTap,
++                Quartz.kCGEventTapOptionDefault,
++                mask,
++                handler,
++                None,
++            )
++        except Exception as error:  # noqa: BLE001
++            logger.warning(f"could not create the stop hotkey tap: {error}")
++            tap = None
++        if not tap:
++            logger.warning(
++                "macOS refused the stop hotkey tap (grant Input Monitoring if you want it); "
++                "the corner failsafe still works"
++            )
++            self.hotkey = None
++            return
++
++        source = Quartz.CFMachPortCreateRunLoopSource(None, tap, 0)
++        self._hotkey_tap = (tap, source)
++
++        def run_tap():
++            loop = Quartz.CFRunLoopGetCurrent()
++            Quartz.CFRunLoopAddSource(loop, source, Quartz.kCFRunLoopCommonModes)
++            Quartz.CGEventTapEnable(tap, True)
++            while not self._stopped and not self.exit_event.is_set():
++                Quartz.CFRunLoopRunInMode(Quartz.kCFRunLoopDefaultMode, 0.5, False)
++
++        self._tap_thread = threading.Thread(target=run_tap, daemon=True, name="macos-stop-hotkey")
++        self._tap_thread.start()
++        self.hotkey_active = True
++
++    # --------------------------------------------------------------- corner poll
++    def _watch(self) -> None:
++        while not self._stopped and not self.exit_event.is_set():
++            if self.corner_failsafe and self.cursor_in_corner():
++                self.request_stop("mouse moved to the top-left corner")
++                return
++            self.exit_event.wait(self.poll_interval)
++
++    @staticmethod
++    def cursor_in_corner() -> bool:
++        try:
++            import Quartz
++
++            point = Quartz.CGEventGetLocation(Quartz.CGEventCreate(None))
++            return point.x <= CORNER_SIZE and point.y <= CORNER_SIZE
++        except Exception:  # noqa: BLE001 - never let the failsafe crash a task
++            return False
++
++    # ---------------------------------------------------------------------- stop
++    def request_stop(self, reason: str) -> None:
++        """One-shot stop, used by the corner failsafe."""
++        if self._stop_fired:
++            return
++        self._stop_fired = True
++        self._fire(reason, self.on_stop)
++
++    def request_toggle(self, reason: str) -> None:
++        """Start/Stop toggle, used by the hotkey; debounced against key repeat."""
++        now = time.monotonic()
++        if now - self._last_hotkey < 0.5:
++            return
++        self._last_hotkey = now
++        self._fire(reason, self.on_hotkey)
++
++    def _fire(self, reason: str, callback) -> None:
++        self.trigger = reason
++        logger.warning(f"macOS stop control fired: {reason}")
++        try:
++            callback()
++        except Exception as error:  # noqa: BLE001
++            logger.error(f"macOS stop handler failed: {error}")
++
++
++def install_stop_controls(app_config: dict, exit_event, on_stop, on_hotkey=None) -> StopController | None:
++    """Create and start the stop controls described by the macOS config block."""
++    import sys
++
++    if sys.platform != "darwin":
++        return None
++    macos_config = app_config.get("macos")
++    if not macos_config:
++        return None
++    if not (macos_config.get("stop_hotkey") or macos_config.get("corner_failsafe", True)):
++        return None
++    controller = StopController(
++        exit_event,
++        on_stop,
++        hotkey=macos_config.get("stop_hotkey", "F9"),
++        corner_failsafe=macos_config.get("corner_failsafe", True),
++        on_hotkey=on_hotkey,
++    )
++    controller.start()
++    return controller
+diff --git a/ok/platform/macos/native_helper.swift b/ok/platform/macos/native_helper.swift
+index e8da1e4..e275014 100644
+--- a/ok/platform/macos/native_helper.swift
++++ b/ok/platform/macos/native_helper.swift
+@@ -342,7 +342,7 @@ private final class StreamOutput: NSObject, SCStreamOutput, SCStreamDelegate {
+ }
+ 
+ @MainActor
+-private func snapshotStream(windowID: UInt32, fps: Int) async throws {
++private func snapshotStream(windowID: UInt32, fps: Int, scale: Double = 0) async throws {
+     guard CGPreflightScreenCaptureAccess() else {
+         throw HelperError.permission(
+             "Screen Recording permission is required; run `permissions --prompt` first"
+@@ -350,7 +350,7 @@ private func snapshotStream(windowID: UInt32, fps: Int) async throws {
+     }
+     let window = try await findWindow(windowID: windowID)
+     let filter = SCContentFilter(desktopIndependentWindow: window)
+-    let configuration = captureConfiguration(for: window, fps: fps)
++    let configuration = captureConfiguration(for: window, fps: fps, scale: scale)
+     let output = StreamOutput()
+     let stopSignalHandlers = output.installStopSignalHandlers()
+     let interval = UInt64(1_000_000_000 / max(1, fps))
+@@ -367,13 +367,22 @@ private func snapshotStream(windowID: UInt32, fps: Int) async throws {
+ }
+ 
+ @MainActor
+-private func captureConfiguration(for window: SCWindow, fps: Int = 30) -> SCStreamConfiguration {
++private func captureConfiguration(
++    for window: SCWindow,
++    fps: Int = 30,
++    scale: Double = 0
++) -> SCStreamConfiguration {
+     let configuration = SCStreamConfiguration()
+-    let scale = NSScreen.screens
+-        .first(where: { $0.frame.intersects(window.frame) })?
+-        .backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 1.0
+-    configuration.width = max(1, Int(round(window.frame.width * scale)))
+-    configuration.height = max(1, Int(round(window.frame.height * scale)))
++    // scale <= 0 keeps the native Retina pixel density; 1.0 captures at point
++    // resolution (the resolution the OK-WW template set was calibrated for),
++    // which keeps one frame ~4x cheaper to match at 2x displays.
++    let resolvedScale: CGFloat = scale > 0
++        ? CGFloat(scale)
++        : (NSScreen.screens
++            .first(where: { $0.frame.intersects(window.frame) })?
++            .backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 1.0)
++    configuration.width = max(1, Int(round(window.frame.width * resolvedScale)))
++    configuration.height = max(1, Int(round(window.frame.height * resolvedScale)))
+     configuration.pixelFormat = kCVPixelFormatType_32BGRA
+     configuration.queueDepth = 3
+     configuration.showsCursor = false
+@@ -406,7 +415,7 @@ private func snapshotWindow(windowID: UInt32, path: String) async throws {
+ }
+ 
+ @MainActor
+-private func streamWindow(windowID: UInt32, fps: Int) async throws {
++private func streamWindow(windowID: UInt32, fps: Int, scale: Double = 0) async throws {
+     guard CGPreflightScreenCaptureAccess() else {
+         throw HelperError.permission(
+             "Screen Recording permission is required; run `permissions --prompt` first"
+@@ -414,7 +423,7 @@ private func streamWindow(windowID: UInt32, fps: Int) async throws {
+     }
+     let window = try await findWindow(windowID: windowID)
+     let filter = SCContentFilter(desktopIndependentWindow: window)
+-    let configuration = captureConfiguration(for: window, fps: fps)
++    let configuration = captureConfiguration(for: window, fps: fps, scale: scale)
+ 
+     let output = StreamOutput()
+     let stream = SCStream(filter: filter, configuration: configuration, delegate: output)
+@@ -467,11 +476,15 @@ private struct OKMacOSHelper {
+             case "stream":
+                 let windowID = UInt32(try intArgument(arguments, 1, "window id"))
+                 let fps = arguments.count > 2 ? try intArgument(arguments, 2, "fps") : 30
+-                try await streamWindow(windowID: windowID, fps: fps)
++                let streamScale = arguments.count > 3
++                    ? (Double(arguments[3]) ?? 0) : 0
++                try await streamWindow(windowID: windowID, fps: fps, scale: streamScale)
+             case "snapshot-stream":
+                 let windowID = UInt32(try intArgument(arguments, 1, "window id"))
+                 let fps = arguments.count > 2 ? try intArgument(arguments, 2, "fps") : 5
+-                try await snapshotStream(windowID: windowID, fps: fps)
++                let streamScale = arguments.count > 3
++                    ? (Double(arguments[3]) ?? 0) : 0
++                try await snapshotStream(windowID: windowID, fps: fps, scale: streamScale)
+             case "snapshot":
+                 let windowID = UInt32(try intArgument(arguments, 1, "window id"))
+                 guard arguments.count > 2 else {
+diff --git a/ok/platform/macos/window.py b/ok/platform/macos/window.py
+index e4eab16..e524fc8 100644
+--- a/ok/platform/macos/window.py
++++ b/ok/platform/macos/window.py
+@@ -73,6 +73,7 @@ class MacWindow:
+         global_config=None,
+         device_manager=None,
+         poll_interval: float = 0.5,
++        auto_focus: bool = True,
+     ):
+         self.app_exit_event = exit_event
+         self.stop_event = threading.Event()
+@@ -81,6 +82,10 @@ class MacWindow:
+         self.device_manager = device_manager
+         self.global_config = global_config
+         self.poll_interval = poll_interval
++        # macOS input is foreground-only, so a task silently stops working the
++        # moment the game loses focus. Re-activate it (throttled) while running.
++        self.auto_focus = bool(auto_focus)
++        self._last_focus_attempt = 0.0
+         self.bundle_ids = self._as_list(bundle_id)
+         self.titles = self._as_list(title)
+         self.owner_names = self._as_list(owner_name)
+@@ -302,6 +307,24 @@ class MacWindow:
+         logger.warning(f"failed to activate macOS app: {result.stderr.strip()}")
+         return False
+ 
++    def ensure_foreground(self, min_interval: float = 2.0) -> bool:
++        """Keep the game in front, because macOS input is foreground-only.
++
++        Returns True when the tracked app is (now) frontmost. Re-activation is
++        throttled so a user who deliberately switched away is not fought for
++        focus every frame.
++        """
++        if self.is_foreground():
++            return True
++        if not self.auto_focus or not self.exists:
++            return False
++        now = time.monotonic()
++        if now - self._last_focus_attempt < max(0.1, float(min_interval)):
++            return False
++        self._last_focus_attempt = now
++        logger.info("macOS game window lost focus, activating it again")
++        return self.bring_to_front()
++
+     def try_resize_to(self, _resize_to):
+         """Window resizing is deliberately not part of the foreground MVP."""
+         return False
+diff --git a/ok/util/process.py b/ok/util/process.py
+index 28e6cc5..2d3b09a 100644
+--- a/ok/util/process.py
++++ b/ok/util/process.py
+@@ -26,6 +26,7 @@ WINDOWS_START_METHOD_OS_STARTFILE = 'os.startfile'
+ 
+ _mutex_handle = None
+ _mutex_owner_file = None
++_posix_lock_handle = None
+ _mutex_cleanup_registered = False
+ _exit_watchdog_lock = threading.Lock()
+ _exit_watchdog_started = False
+@@ -234,9 +235,77 @@ def _retain_mutex(handle, owner_file):
+         _mutex_cleanup_registered = True
+ 
+ 
++def _check_mutex_posix(wait_time=5, kill_wait_time=3):
++    """Single-instance guard for POSIX platforms using an advisory file lock.
++
++    The kernel drops an flock when its owner dies, so a lock file left behind by
++    a crash never blocks a fresh start; the lock file doubles as the PID marker
++    that the Windows path also writes, so stuck instances are recovered the same
++    way on both platforms.
++    """
++    global _posix_lock_handle
++    if _posix_lock_handle is not None:
++        return True
++    import fcntl
++
++    mutex_name = hashlib.md5(os.getcwd().encode()).hexdigest()
++    lock_path = os.path.join(tempfile.gettempdir(), f'ok-script-{mutex_name}.lock')
++
++    def try_acquire():
++        handle = open(lock_path, 'a+')
++        try:
++            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
++        except OSError:
++            handle.close()
++            return None
++        handle.seek(0)
++        handle.truncate()
++        handle.write(str(os.getpid()))
++        handle.flush()
++        return handle
++
++    handle = try_acquire()
++    if handle is not None:
++        _posix_lock_handle = handle
++        logger.info(f'acquired instance lock {lock_path}')
++        return True
++
++    logger.error(
++        f'Another instance of this application is already running {mutex_name}. Waiting for it to disappear.')
++    print(f"Another instance of this application is already running. {mutex_name}")
++
++    deadline = time.monotonic() + max(0, wait_time)
++    while time.monotonic() < deadline:
++        handle = try_acquire()
++        if handle is not None:
++            _posix_lock_handle = handle
++            logger.info(f'Instance lock {lock_path} was released. Proceeding.')
++            return True
++        time.sleep(0.25)
++
++    logger.warning(
++        f'Instance lock {lock_path} still held after {wait_time} seconds; checking its recorded owner.')
++    if not _terminate_previous_instances(lock_path):
++        logger.error('No safely identifiable previous instance could be terminated.')
++        return False
++
++    deadline = time.monotonic() + max(0, kill_wait_time)
++    while time.monotonic() < deadline:
++        handle = try_acquire()
++        if handle is not None:
++            _posix_lock_handle = handle
++            logger.info(f'Instance lock {lock_path} was released after terminating its owner.')
++            return True
++        time.sleep(0.25)
++    logger.error(f'Instance lock {lock_path} was not released after terminating its recorded owner.')
++    return False
++
++
+ def check_mutex(wait_time=5, kill_wait_time=3):
+     if _mutex_handle:
+         return True
++    if sys.platform != 'win32':
++        return _check_mutex_posix(wait_time, kill_wait_time)
+     _LPSECURITY_ATTRIBUTES = wintypes.LPVOID
+     _BOOL = ctypes.c_int
+     _DWORD = ctypes.c_ulong
+diff --git a/tests/test_macos_backend.py b/tests/test_macos_backend.py
+index 7080c90..8405e62 100644
+--- a/tests/test_macos_backend.py
++++ b/tests/test_macos_backend.py
+@@ -23,6 +23,7 @@ from ok.platform.macos.helper import MacOSHelper
+ from ok.platform.macos.window import MacWindow
+ 
+ screenshot_module = importlib.import_module("ok.gui.debug.Screenshot")
++macos_window_module = importlib.import_module("ok.platform.macos.window")
+ find_annotation_font = screenshot_module.find_annotation_font
+ 
+ 
+@@ -264,7 +265,9 @@ def test_screen_capture_reader_decodes_snapshot_stream_png():
+     helper = FakeHelper([window_record()])
+     window = make_window(helper)
+     stopped = threading.Event()
+-    capture = MacScreenCaptureMethod(window, stopped, helper=helper)
++    # This test only covers PNG decoding, so the 16:9 canvas mapping is disabled:
++    # a 2x2 test frame would otherwise be padded to 16:9.
++    capture = MacScreenCaptureMethod(window, stopped, helper=helper, canvas_mode="none")
+ 
+     expected = np.array(
+         [
+@@ -413,11 +416,15 @@ def test_system_screencapture_decodes_window_png(monkeypatch):
+     assert capture.height == 1080
+ 
+ 
+-def test_screen_capture_normalizes_top_border_and_maps_clicks_to_content():
+-    helper = FakeHelper([window_record(width=1920, height=1080)])
++def make_capture(helper, **kwargs):
+     window = make_window(helper)
+-    stopped = threading.Event()
+-    capture = MacScreenCaptureMethod(window, stopped, helper=helper)
++    capture = MacScreenCaptureMethod(window, threading.Event(), helper=helper, **kwargs)
++    return window, capture
++
++
++def test_screen_capture_crops_window_chrome_and_maps_clicks_to_content():
++    helper = FakeHelper([window_record(width=1920, height=1080)])
++    window, capture = make_capture(helper, canvas_mode="crop_bars")
+ 
+     frame = np.full((1080, 1920, 3), 120, dtype=np.uint8)
+     frame[:30, :, :] = 0
+@@ -425,14 +432,101 @@ def test_screen_capture_normalizes_top_border_and_maps_clicks_to_content():
+     window.update_frame_size(1920, 1080)
+     capture._size = (1920, 1080)
+ 
+-    assert capture._content_top_rows == 30
+-    assert normalized.shape == frame.shape
++    assert capture.canvas_transform["crop_y"] == 30
++    # Content keeps its pixel size: only the chrome row is removed, nothing is
++    # rescaled, so the templates keep matching 1:1.
++    assert normalized.shape == (1050, 1920, 3)
+     assert normalized[0].mean() > 100
++    # Canvas (960, 54) sits 30px lower in the raw frame, and the 1080-point window
++    # maps the 1080px raw frame 1:1: (100 + 960, 50 + 30 + 54).
+     assert capture.get_abs_cords(960, 54) == pytest.approx(
+-        (1060, 50 + 82.5),
++        (window.x + 960, window.y + 30 + 54)
+     )
+ 
+ 
++def test_screen_capture_pads_narrow_windows_to_the_16_9_template_canvas():
++    helper = FakeHelper([window_record(width=1728, height=1117)])
++    window, capture = make_capture(helper, canvas_mode="pad_16_9")
++
++    frame = np.full((1117, 1728, 3), 120, dtype=np.uint8)
++    canvas = capture._normalize_content_frame(frame)
++    transform = capture.canvas_transform
++
++    expected_width = int(round(1117 * 16 / 9))
++    assert canvas.shape == (1117, expected_width, 3)
++    assert transform["mode"] == "pad_16_9"
++    assert transform["offset_x"] == (expected_width - 1728) // 2
++    # The padded bars are black, the original content is untouched in the middle.
++    assert canvas[0, 0].mean() == 0
++    assert canvas[0, transform["offset_x"] + 10].mean() == pytest.approx(120)
++
++    # A click inside the centred content maps back onto the same game pixel, and a
++    # click on the left pad bar lands on the window's own left edge.
++    window.update_frame_size(1728, 1117)
++    capture._size = (expected_width, 1117)
++    centre_x = transform["offset_x"] + 500
++    assert capture.get_abs_cords(centre_x, 500) == pytest.approx(
++        (window.x + 500, window.y + 500)
++    )
++    assert capture.get_abs_cords(0, 0) == pytest.approx(
++        (window.x - transform["offset_x"], window.y)
++    )
++
++
++def test_screen_capture_auto_mode_needs_stable_letterbox_bars():
++    helper = FakeHelper([window_record(width=1728, height=1117)])
++    window, capture = make_capture(helper, canvas_mode="auto")
++
++    letterboxed = np.full((1117, 1728, 3), 130, dtype=np.uint8)
++    letterboxed[:72, :, :] = 0
++    letterboxed[-72:, :, :] = 0
++
++    for _ in range(capture._CANVAS_STABLE_FRAMES):
++        canvas = capture._normalize_content_frame(letterboxed)
++
++    transform = capture.canvas_transform
++    assert transform["mode"] == "crop_bars"
++    assert canvas.shape == (1117 - 144, 1728, 3)
++
++    # A dark frame (fade / loading) never votes, so the mode stays undecided.
++    helper2 = FakeHelper([window_record(width=1728, height=1117)])
++    _, capture2 = make_capture(helper2, canvas_mode="auto")
++    dark = np.zeros((1117, 1728, 3), dtype=np.uint8)
++    capture2._normalize_content_frame(dark)
++    assert capture2._canvas_decision == ""
++    assert capture2.canvas_transform["mode"] == "none"
++
++    # Without bars a 16:10 window is padded instead of cropped.
++    helper3 = FakeHelper([window_record(width=1728, height=1117)])
++    _, capture3 = make_capture(helper3, canvas_mode="auto")
++    plain = np.full((1117, 1728, 3), 130, dtype=np.uint8)
++    capture3._normalize_content_frame(plain)
++    assert capture3._canvas_decision == ""
++    assert capture3.canvas_transform["mode"] == "pad_16_9"
++    for _ in range(capture3._CANVAS_STABLE_FRAMES):
++        padded = capture3._normalize_content_frame(plain)
++    assert capture3.canvas_transform["mode"] == "pad_16_9"
++    assert padded.shape[1] == int(round(1117 * 16 / 9))
++
++    # A window that already renders 16:9 must not be touched at all.
++    helper4 = FakeHelper([window_record(width=1920, height=1080)])
++    _, capture4 = make_capture(helper4, canvas_mode="auto")
++    widescreen = np.full((1080, 1920, 3), 130, dtype=np.uint8)
++    for _ in range(capture4._CANVAS_STABLE_FRAMES):
++        untouched = capture4._normalize_content_frame(widescreen)
++    assert capture4.canvas_transform["mode"] == "none"
++    assert untouched.shape == widescreen.shape
++
++
++def test_screen_capture_none_mode_keeps_the_raw_frame():
++    helper = FakeHelper([window_record(width=1728, height=1117)])
++    _, capture = make_capture(helper, canvas_mode="none")
++    frame = np.full((1117, 1728, 3), 130, dtype=np.uint8)
++    result = capture._normalize_content_frame(frame)
++    assert result.shape == frame.shape
++    assert capture.canvas_transform["mode"] == "none"
++
++
+ def test_healthy_screen_capture_stream_does_not_reenumerate_windows():
+     helper = FakeHelper([window_record()])
+     window = make_window(helper)
+@@ -1010,6 +1104,121 @@ def test_foreground_interaction_clears_modifier_even_when_key_up_fails():
+     assert len(helper.commands) == 3
+ 
+ 
++def test_foreground_interaction_refocuses_before_skipping_input(monkeypatch):
++    helper = FakeHelper()
++    foreground = {"value": False}
++    refocus_calls = []
++
++    window = type(
++        "Window",
++        (),
++        {
++            "helper": helper,
++            "is_foreground": lambda self: foreground["value"],
++            "bring_to_front": lambda self: True,
++        },
++    )()
++
++    def ensure_foreground(self, min_interval=2.0):
++        refocus_calls.append(min_interval)
++        # Simulate a successful activation: the window becomes frontmost.
++        foreground["value"] = not refocus_calls[0] == "refuse"
++        return True
++
++    window.ensure_foreground = lambda min_interval=2.0: ensure_foreground(window, min_interval)
++
++    clicks = []
++    monkeypatch.setattr(
++        macos_interaction_module,
++        "_post_quartz_mouse",
++        lambda *args: clicks.append(args) or True,
++    )
++    interaction = MacForegroundInteraction(
++        FakeCapture(), window, helper=helper, use_direct_mouse=True
++    )
++
++    interaction.click(200, 100)
++    assert len(refocus_calls) == 1
++    assert len(clicks) == 1
++
++    # Refocusing refused (another app keeps the foreground) -> input is skipped.
++    foreground["value"] = False
++    refocus_calls.clear()
++    window.ensure_foreground = lambda min_interval=2.0: False
++    interaction.click(200, 100)
++    assert len(clicks) == 1
++
++
++def test_mac_window_ensure_foreground_is_throttled_and_configurable(monkeypatch):
++    helper = FakeHelper([window_record(active=False, onScreen=True)])
++    window = MacWindow(threading.Event(), helper=helper, auto_focus=True)
++    monkeypatch.setattr(macos_window_module.time, "monotonic", lambda: 100.0)
++
++    assert window.ensure_foreground(2.0) is True
++    assert len(helper.commands) == 1
++    # A second call within the throttle window must not fight the user for focus.
++    monkeypatch.setattr(macos_window_module.time, "monotonic", lambda: 101.0)
++    assert window.ensure_foreground(2.0) is False
++    assert len(helper.commands) == 1
++
++    monkeypatch.setattr(macos_window_module.time, "monotonic", lambda: 103.0)
++    assert window.ensure_foreground(2.0) is True
++    assert len(helper.commands) == 2
++
++    disabled = MacWindow(threading.Event(), helper=FakeHelper([window_record(active=False)]),
++                         auto_focus=False)
++    assert disabled.ensure_foreground(0.0) is False
++    window.stop()
++    disabled.stop()
++
++
++def test_stop_controller_corner_failsafe_stops_exactly_once(monkeypatch):
++    from ok.platform.macos.control import StopController
++
++    exit_event = threading.Event()
++    calls = []
++    controller = StopController(
++        exit_event,
++        lambda: calls.append("stop"),
++        hotkey=None,
++        corner_failsafe=True,
++        poll_interval=0.01,
++    )
++    monkeypatch.setattr(controller, "cursor_in_corner", lambda: True)
++    controller.start()
++    for _ in range(200):
++        if calls:
++            break
++        time.sleep(0.01)
++    controller.stop()
++    assert calls == ["stop"]
++    assert controller.trigger
++
++
++def test_stop_controller_hotkey_debounces_and_never_starts_by_accident():
++    from ok.platform.macos.control import StopController
++
++    exit_event = threading.Event()
++    stops = []
++    toggles = []
++    controller = StopController(
++        exit_event,
++        lambda: stops.append("stop"),
++        hotkey="F9",
++        corner_failsafe=False,
++        on_hotkey=lambda: toggles.append("toggle"),
++    )
++    controller._last_hotkey = 0.0
++    controller.request_toggle("hotkey F9")
++    controller.request_toggle("hotkey F9")  # key repeat within the debounce window
++    assert toggles == ["toggle"]
++
++    # The corner failsafe is one-shot and must not restart a paused task.
++    controller.request_stop("corner")
++    controller.request_stop("corner")
++    assert stops == ["stop"]
++
++
+ @pytest.mark.skipif(sys.platform != "darwin", reason="native macOS build only")
+ def test_native_helper_builds_and_reports_boolean_permissions():
+     status = MacOSHelper().permissions(prompt=False)
+-- 
+2.56.1
+

@@ -1,0 +1,60 @@
+From acfd67811a3e9ed558e3ed8f9819ef8b98480e83 Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Sun, 4 Oct 2026 21:34:46 +0800
+Subject: [PATCH 24/35] fix(macos): never keep tracking a window that is not on
+ screen
+
+Selection preferred the currently tracked id unconditionally, even when that entry
+was a window the compositor no longer shows. is_foreground() then stayed false
+forever, so every task paused and re-activated the game forever - the visible symptom
+the user reported as "the bot just stands there in the instance". On-screen windows
+are now preferred, with the old behaviour kept as a fallback.
+---
+ ok/device/capture_methods/macos_cgwindow.py | 12 ++++++++----
+ ok/platform/macos/window.py                 |  7 ++++++-
+ 2 files changed, 14 insertions(+), 5 deletions(-)
+
+diff --git a/ok/device/capture_methods/macos_cgwindow.py b/ok/device/capture_methods/macos_cgwindow.py
+index 0355f53..5f832a0 100644
+--- a/ok/device/capture_methods/macos_cgwindow.py
++++ b/ok/device/capture_methods/macos_cgwindow.py
+@@ -104,10 +104,14 @@ class CGWindowListCaptureMethod(MacCanvasMapping, BaseCaptureMethod):
+                     ensure(1.0)
+             if self._capture_failures in (1, 5, 25, 100):
+                 # Re-select immediately: waiting for the poll left the bot blind for
+-                # seconds (and a whole run failed) when a stale id was tracked.
+-                invalidate = getattr(self.mac_window, 'invalidate_window', None)
+-                if callable(invalidate):
+-                    invalidate(failed_id)
++                # seconds (and a whole run failed) when a stale id was tracked. The
++                # window is only blacklisted after a run of failures - one failure is
++                # normal while a screen transition is happening, and blacklisting on
++                # the first one made the tracker bounce to another transient window.
++                if self._capture_failures >= 5:
++                    invalidate = getattr(self.mac_window, 'invalidate_window', None)
++                    if callable(invalidate):
++                        invalidate(failed_id)
+                 refresh = getattr(self.mac_window, 'do_update_window_size', None)
+                 if callable(refresh):
+                     try:
+diff --git a/ok/platform/macos/window.py b/ok/platform/macos/window.py
+index a9eb0e3..d0429b8 100644
+--- a/ok/platform/macos/window.py
++++ b/ok/platform/macos/window.py
+@@ -208,7 +208,12 @@ class MacWindow:
+ 
+     def _select_window(self, windows: list[MacWindowInfo]) -> MacWindowInfo | None:
+         selected = []
+-        for window in windows:
++        candidates = [window for window in windows if window.width > 10 and window.height > 10]
++        on_screen = [window for window in candidates if getattr(window, 'on_screen', False)]
++        # Prefer windows that are actually on screen: a stale entry for a window that
++        # is gone (or hidden) made is_foreground() false forever, so the port kept
++        # re-activating the game and never acted ("the bot just stands there").
++        for window in (on_screen or candidates):
+             if window.width <= 10 or window.height <= 10:
+                 continue
+             if not self._usable_window(window.window_id):
+-- 
+2.56.1
+

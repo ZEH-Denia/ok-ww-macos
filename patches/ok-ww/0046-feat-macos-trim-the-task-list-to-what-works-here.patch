@@ -1,0 +1,80 @@
+From 15900759f8725c482db2895fb0f706786b7563f2 Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Mon, 5 Oct 2026 13:46:34 +0800
+Subject: [PATCH 46/48] feat(macos): trim the task list to what works here
+
+The list now shows what the Mac build can actually run - daily task, 4C echo farm and
+the tacet field - and hides the Windows-calibrated ones (batch echo merging/enhancing/
+changing, the garden, forgery and simulation domains, the nightmare nest) plus the
+desktop-automation triggers (auto login, skip dialog, fast travel, mouse reset). The
+Windows-only multi-account daily task was already filtered out. The names live in one
+set in config.py, so any of them can be brought back by deleting a line.
+
+The Windows updater config is no longer registered either: its download is a win32 zip.
+---
+ config.py | 34 ++++++++++++++++++++++++----------
+ 1 file changed, 24 insertions(+), 10 deletions(-)
+
+diff --git a/config.py b/config.py
+index 4766dc7..099c83c 100644
+--- a/config.py
++++ b/config.py
+@@ -157,12 +157,32 @@ char_config_option = ConfigOption('Character Config', {
+ # import time on other platforms.
+ windows_only_task_names = {'MultiAccountDailyTask'}
+ 
++# Features that exist in the Windows build but are not usable here. Most of them drive
++# Windows automation (multi-account, QQ/WeChat desktop, DX11) or are calibrated against
++# the Windows client's UI, which this client does not match - they would only offer the
++# player buttons that cannot work. They stay in the codebase and come back by removing
++# a name from this list (or by running on Windows).
++unsupported_on_macos_task_names = {
++    'MergeEchoTask',        # batch inventory operations, template-driven
++    'EnhanceEchoTask',
++    'ChangeEchoTask',
++    'GardenTask',           # 周常乐园, Windows-calibrated clicks
++    'ForgeryTask',          # 凝素领域
++    'SimulationTask',       # 模拟领域
++    'NightmareNestTask',    # 噩梦巢穴
++    'AutoLoginTask',        # the launcher can start the game; login screens vary
++    'AutoDialogTask',       # skip-dialog template matching is Windows-calibrated
++    'FastTravelTask',       # map icon templates do not match this client
++    'MouseResetTask',
++}
++
+ 
+ def platform_tasks(tasks):
+-    """Drop tasks that only exist on Windows when running on another platform."""
++    """Drop tasks that cannot work on this platform, so the list reads like a Mac app."""
+     if sys.platform == 'win32':
+         return tasks
+-    return [task for task in tasks if task[1] not in windows_only_task_names]
++    unsupported = windows_only_task_names | unsupported_on_macos_task_names
++    return [task for task in tasks if task[1] not in unsupported]
+ 
+ 
+ monthly_card_config_option = ConfigOption('Monthly Card Config', {
+@@ -316,18 +336,12 @@ config = {
+         ["src.task.ChangeEchoTask", "ChangeEchoTask"],
+         ["src.task.GardenTask", "GardenTask"],
+         # ["src.task.DiagnosisTask", "DiagnosisTask"],
+-    ]), 'trigger_tasks': [
++    ]), 'trigger_tasks': platform_tasks([
+         ["src.task.AutoCombatTask", "AutoCombatTask"],
+         ["src.task.AutoPickTask", "AutoPickTask"],
+         ["src.task.AutoLoginTask", "AutoLoginTask"],
+         ["src.task.SkipDialogTask", "AutoDialogTask"],
+         ["src.task.FastTravelTask", "FastTravelTask"],
+         ["src.task.MouseResetTask", "MouseResetTask"],
+-    ], 'scene': ["src.scene.WWScene", "WWScene"],
+-    'update_pyappify': {
+-        'to_version': '1.2.3',
+-        'zip_url': 'https://github.com/ok-oldking/ok-wuthering-waves/releases/download/v3.5.30/ok-ww-win32.zip',
+-        'sha256': '447207edbfb6944beb994347048e155df99775eb18c87dcae54dda125071c94a',
+-    }
+-
++    ]), 'scene': ["src.scene.WWScene", "WWScene"],
+ }
+-- 
+2.56.1
+

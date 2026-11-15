@@ -1,0 +1,138 @@
+From 440b57e04ac10b0a4693357c3935154ee051e469 Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Sun, 4 Oct 2026 22:54:54 +0800
+Subject: [PATCH 35/48] fix(macos): budget the pickup sweep by what is on the
+ ground
+
+Skipping the sweep entirely lost a drop: one of three level-80 bosses went
+uncollected in the verification run because the YOLO model did not see it and the
+sweep was skipped. The sweep budget is now decided by detection - the full window when
+an echo is visible, a five second verify otherwise - so an empty arena costs seconds
+instead of a long wander, and a missed drop is still picked up.
+---
+ src/task/BaseWWTask.py                | 17 ++++----
+ tests/test_death_and_pickup_gating.py | 59 +++++++++++++++++++++++++--
+ 2 files changed, 66 insertions(+), 10 deletions(-)
+
+diff --git a/src/task/BaseWWTask.py b/src/task/BaseWWTask.py
+index ffe2c67..3fc26e6 100644
+--- a/src/task/BaseWWTask.py
++++ b/src/task/BaseWWTask.py
+@@ -712,15 +712,18 @@ class BaseWWTask(BaseTask):
+         if self.pick_echo():
+             logger.info('echo collected right away')
+             return True
+-        # Only sweep when something is actually lying on the ground. Wandering around an
+-        # empty arena wastes the round (measured: the bot circled for 25s after the echo
+-        # had already been absorbed).
++        # Budget the sweep by what is actually on the ground: a long wander around an
++        # empty arena wastes the round (measured: 25s of circling after the drop had
++        # already been absorbed), but skipping it entirely loses a drop the YOLO model
++        # failed to see (measured: one of three level-80 bosses went uncollected).
++        detected = False
+         try:
+-            if not self.find_echos():
+-                logger.info('no echo on the ground, skipping the pickup sweep')
+-                return False
++            detected = bool(self.find_echos())
+         except Exception as error:  # noqa: BLE001 - detection must not block the loop
+             logger.debug(f'echo detection failed: {error}')
++        seconds = seconds if detected else min(seconds, 5.0)
++        logger.info(f'pickup sweep budget {seconds:.0f}s '
++                    f'({"echo detected on the ground" if detected else "nothing detected, quick verify"})')
+         directions = ['w', 'a', 's', 'd']
+         duration = 0.8
+         index = 0
+@@ -730,7 +733,7 @@ class BaseWWTask(BaseTask):
+             if self.pick_echo():
+                 logger.info(f'echo collected after {index} sweep steps')
+                 return True
+-            if empty >= 8:
++            if empty >= (8 if detected else 3):
+                 break
+             empty += 1
+             self.send_key(directions[index % 4], after_sleep=0)
+diff --git a/tests/test_death_and_pickup_gating.py b/tests/test_death_and_pickup_gating.py
+index 439977f..cce8c82 100644
+--- a/tests/test_death_and_pickup_gating.py
++++ b/tests/test_death_and_pickup_gating.py
+@@ -88,10 +88,15 @@ class TestMainDpsLeftTheField(unittest.TestCase):
+ @unittest.skipIf(sys.platform == 'win32', 'macOS only sweep')
+ class TestPickupSweepGating(unittest.TestCase):
+ 
+-    def test_no_sweep_when_nothing_is_on_the_ground(self):
++    def test_nothing_on_the_ground_only_gets_a_short_verify(self):
++        """A quick check is fine, a long wander is not (it circled for 25s once)."""
+         method = load_method(BASE_WW, 'BaseWWTask', 'ensure_echo_collected')
+ 
+         class Task:
++            def __init__(self):
++                self.walked = 0
++                self.states = []
++
+             def pick_echo(self):
+                 return False
+ 
+@@ -99,9 +104,57 @@ class TestPickupSweepGating(unittest.TestCase):
+                 return []
+ 
+             def send_key(self, *args, **kwargs):
+-                raise AssertionError('must not walk when there is nothing to pick up')
++                pass
++
++            def send_key_down(self, *args, **kwargs):
++                self.walked += 1
++
++            def send_key_up(self, *args, **kwargs):
++                pass
++
++            def sleep(self, seconds):
++                self.states.append(seconds)
++
++            def log_debug(self, *args, **kwargs):
++                pass
++
++        task = Task()
++        self.assertFalse(method(task, seconds=25.0))
++        self.assertLessEqual(task.walked, 3, 'an empty arena must not be swept for long')
++
++    def test_a_detected_drop_gets_the_full_sweep(self):
++        method = load_method(BASE_WW, 'BaseWWTask', 'ensure_echo_collected')
++
++        class Task:
++            def __init__(self):
++                self.walked = 0
++                self.picked = 0
++
++            def pick_echo(self):
++                self.picked += 1
++                return self.picked > 2      # absorbed on the third check
++
++            def find_echos(self):
++                return [object()]
++
++            def send_key(self, *args, **kwargs):
++                pass
++
++            def send_key_down(self, *args, **kwargs):
++                self.walked += 1
++
++            def send_key_up(self, *args, **kwargs):
++                pass
++
++            def sleep(self, seconds):
++                pass
++
++            def log_debug(self, *args, **kwargs):
++                pass
+ 
+-        self.assertFalse(method(Task()))
++        task = Task()
++        self.assertTrue(method(task, seconds=25.0))
++        self.assertGreater(task.picked, 1)
+ 
+ 
+ if __name__ == '__main__':
+-- 
+2.56.1
+

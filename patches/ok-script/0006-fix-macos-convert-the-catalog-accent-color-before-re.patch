@@ -1,0 +1,30 @@
+From 96707a4735017f1c6a508895e9e0dfa2692b5c8d Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Sun, 4 Oct 2026 18:13:14 +0800
+Subject: [PATCH 06/35] fix(macos): convert the catalog accent color before
+ reading its components
+
+controlAccentColor() is a catalog color, so redComponent() raises unless it is
+first converted into a concrete RGB color space.
+---
+ ok/ui/qt/MainWindow.py | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/ok/ui/qt/MainWindow.py b/ok/ui/qt/MainWindow.py
+index 0954ab1..80b7d8d 100644
+--- a/ok/ui/qt/MainWindow.py
++++ b/ok/ui/qt/MainWindow.py
+@@ -371,7 +371,9 @@ class MainWindow(FluentWindow):
+         try:
+             from AppKit import NSColor
+ 
+-            rgb = NSColor.controlAccentColor().colorUsingColorSpace_(NSColor.sRGBColorSpace())
++            # controlAccentColor() is a catalog color: its components are only
++            # valid after converting it into a concrete RGB color space.
++            rgb = NSColor.controlAccentColor().colorUsingColorSpaceName_("NSCalibratedRGBColorSpace")
+             if rgb is None:
+                 return None
+             if dark:
+-- 
+2.56.1
+

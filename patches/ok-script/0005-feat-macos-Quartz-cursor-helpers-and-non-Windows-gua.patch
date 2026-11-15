@@ -1,0 +1,136 @@
+From a6dbeb4c07592a839dc0925e5ea82b8fef9adb41 Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Sun, 4 Oct 2026 18:12:03 +0800
+Subject: [PATCH 05/35] feat(macos): Quartz cursor helpers and non-Windows
+ guards
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- util/window: read/warp the cursor through Quartz on macOS so the helpers work
+  in headless runs where there is no QApplication (combat 滑翔器 path)
+- MainWindow: skip the Windows Task Scheduler tab and its COM/registry sync
+  on other platforms instead of logging schtasks errors every refresh
+- UpdateCard: treat 'pyappify does not support checking for updates' as an
+  informational skip when running from source (still surfaces real failures)
+---
+ ok/ui/qt/MainWindow.py       | 16 ++++++++++------
+ ok/ui/qt/about/UpdateCard.py | 15 ++++++++++++++-
+ ok/util/window.py            | 29 ++++++++++++++++++++++++++++-
+ 3 files changed, 52 insertions(+), 8 deletions(-)
+
+diff --git a/ok/ui/qt/MainWindow.py b/ok/ui/qt/MainWindow.py
+index 5e70fc3..0954ab1 100644
+--- a/ok/ui/qt/MainWindow.py
++++ b/ok/ui/qt/MainWindow.py
+@@ -206,14 +206,18 @@ class MainWindow(FluentWindow):
+ 
+         # Resolve this launch from local metadata; Windows migration runs in
+         # ScheduleTaskTab's worker so COM cannot block window construction.
+-        try:
+-            from ok.ui.qt.tasks.schedule_index_sync import resolve_current_schedule_task
+-            resolve_current_schedule_task()
+-        except Exception:
+-            logger.exception("schedule task index sync failed in __init__")
++        # Scheduling itself drives the Windows Task Scheduler, so it is skipped
++        # entirely on other platforms instead of erroring once per refresh.
++        if sys.platform == "win32":
++            try:
++                from ok.ui.qt.tasks.schedule_index_sync import resolve_current_schedule_task
++                resolve_current_schedule_task()
++            except Exception:
++                logger.exception("schedule task index sync failed in __init__")
+ 
+         # 添加计划任务Tab（不要求任务 visible，未显示在 GUI 的任务也可计划调度）
+-        any_support_schedule = any(task.support_schedule_task for task in self.executor.onetime_tasks)
++        any_support_schedule = sys.platform == "win32" and any(
++            task.support_schedule_task for task in self.executor.onetime_tasks)
+         if any_support_schedule:
+             from ok.ui.qt.tasks.ScheduleTaskTab import ScheduleTaskTab
+             self.schedule_tab = ScheduleTaskTab(config=self.config)
+diff --git a/ok/ui/qt/about/UpdateCard.py b/ok/ui/qt/about/UpdateCard.py
+index ff47467..4ff5cc4 100644
+--- a/ok/ui/qt/about/UpdateCard.py
++++ b/ok/ui/qt/about/UpdateCard.py
+@@ -138,8 +138,21 @@ class UpdateCard(QWidget):
+         self.check_started.emit()
+         self._set_status(self.tr("Checking for updates…"))
+         release_only = not self.test_version_checkbox.isChecked()
++
++        def load_versions():
++            try:
++                return get_versions(release_only=release_only, exit_event=self.exit_event)
++            except RuntimeError as error:
++                # Running from source (no pyappify packaging) has no update
++                # channel: expected, and not worth an error traceback. Any other
++                # failure still surfaces as a visible error.
++                if 'does not support checking for updates' not in str(error):
++                    raise
++                logger.info(f'skipping the update check: {error}')
++                return []
++
+         self._run_in_background(
+-            lambda: get_versions(release_only=release_only, exit_event=self.exit_event),
++            load_versions,
+             self._versions_loaded,
+             f"pyappify.get_version_list(release_only={release_only})",
+         )
+diff --git a/ok/util/window.py b/ok/util/window.py
+index f000c75..600ad01 100644
+--- a/ok/util/window.py
++++ b/ok/util/window.py
+@@ -31,6 +31,10 @@ def get_cursor_position():
+     """Return the global cursor position on the current desktop."""
+     if sys.platform == "win32":
+         return win32api.GetCursorPos()
++    if sys.platform == "darwin":
++        quartz_position = _quartz_cursor_position()
++        if quartz_position is not None:
++            return quartz_position
+     from PySide6.QtGui import QCursor
+ 
+     point = QCursor.pos()
+@@ -38,16 +42,39 @@ def get_cursor_position():
+ 
+ 
+ def set_cursor_position(position):
+-    """Move the global cursor using the platform's native Qt integration."""
++    """Move the global cursor using the platform's native integration."""
+     x, y = position
+     if sys.platform == "win32":
+         win32api.SetCursorPos((round(x), round(y)))
+         return
++    if sys.platform == "darwin" and _quartz_set_cursor_position(x, y):
++        return
+     from PySide6.QtGui import QCursor
+ 
+     QCursor.setPos(round(x), round(y))
+ 
+ 
++def _quartz_cursor_position():
++    """Read the Quartz cursor position, which needs no Qt application."""
++    try:
++        import Quartz
++
++        point = Quartz.CGEventGetLocation(Quartz.CGEventCreate(None))
++        return point.x, point.y
++    except Exception:  # noqa: BLE001 - fall back to Qt
++        return None
++
++
++def _quartz_set_cursor_position(x, y) -> bool:
++    try:
++        import Quartz
++
++        Quartz.CGWarpMouseCursorPosition((float(x), float(y)))
++        return True
++    except Exception:  # noqa: BLE001 - fall back to Qt
++        return False
++
++
+ def windows_graphics_available():
+     logger.info(
+         f"check available WINDOWS_BUILD_NUMBER:{WINDOWS_BUILD_NUMBER} >= {WGC_NO_BORDER_MIN_BUILD} {WINDOWS_BUILD_NUMBER >= WGC_NO_BORDER_MIN_BUILD}")
+-- 
+2.56.1
+

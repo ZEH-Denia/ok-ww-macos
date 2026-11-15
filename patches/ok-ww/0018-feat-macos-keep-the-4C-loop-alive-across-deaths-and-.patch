@@ -1,0 +1,623 @@
+From 1bfc1b652b1154a2453e16ea02b3b2948fe02421 Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Sun, 4 Oct 2026 20:47:52 +0800
+Subject: [PATCH 18/48] feat(macos): keep the 4C loop alive across deaths and
+ claim cleared rewards
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Matches what upstream relies on: dying is expected, the port just has to handle it
+and continue. The driver now clears wipe/revive screens (复活/返回主城/挑战失败...),
+claims a cleared reward (the C4 echo is in it) and the 4C loop reports each round's
+duration and echo count instead of aborting on the first failed fight.
+
+Also adds macos_combat_probe.py: replays the combat detections with upstream's own
+arguments (the same frame processors, boxes and target heights) because generic
+measurements are misleading - e.g. boss_break_shield matches 0.918 and
+has_target 0.766 on a live boss frame.
+---
+ scripts/macos_combat_probe.py | 236 ++++++++++++++++++++++++++++++++++
+ scripts/macos_farm_4c.py      | 177 +++++++++++++++++++++++++
+ scripts/macos_ui.py           | 128 +++++++++++++++++-
+ 3 files changed, 535 insertions(+), 6 deletions(-)
+ create mode 100644 scripts/macos_combat_probe.py
+ create mode 100644 scripts/macos_farm_4c.py
+
+diff --git a/scripts/macos_combat_probe.py b/scripts/macos_combat_probe.py
+new file mode 100644
+index 0000000..c1809c0
+--- /dev/null
++++ b/scripts/macos_combat_probe.py
+@@ -0,0 +1,236 @@
++#!/usr/bin/env python3
++"""Replay ok-ww's combat detections on a captured frame, with upstream's arguments.
++
++Generic feature measurements are misleading: several templates are binarised at load
++time and only match when the *frame* goes through the same processor, and some are
++searched inside a specific box with a target height. This tool calls the same
++functions with the same arguments the combat code uses, so it answers the question
++that matters: can the combat AI see what it needs on this client?
++
++    ../.venv/bin/python scripts/macos_combat_probe.py --image /tmp/combat.png
++    ../.venv/bin/python scripts/macos_combat_probe.py              # capture live
++"""
++
++from __future__ import annotations
++
++import argparse
++import os
++import sys
++from pathlib import Path
++
++APP_DIR = Path(__file__).resolve().parents[1]
++REPO_ROOT = APP_DIR.parent
++for _candidate in (REPO_ROOT / 'ok-script', APP_DIR):
++    if str(_candidate) not in sys.path:
++        sys.path.insert(0, str(_candidate))
++os.chdir(APP_DIR)
++
++import config as okww_config  # noqa: E402
++
++
++def parse_args():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument('--image', type=Path, help='use a saved frame instead of capturing')
++    parser.add_argument('--threshold', type=float, default=0.6, help='target-detection threshold')
++    parser.add_argument('--live', type=float, default=0.0,
++                        help='fight for N seconds with auto combat and probe sampled frames')
++    parser.add_argument('--sample-seconds', type=float, default=3.0)
++    return parser.parse_args()
++
++
++CHECKS = (
++    ('f_break_full', dict(threshold=0.92)),
++    ('f_break', dict(target_height=720)),
++    ('boss_break_shield', dict(threshold=0.6)),
++    ('boss_break_lock', dict(threshold=0.6)),
++    ('has_target', dict(threshold=0.6, box='box_target_enemy_long')),
++    ('mouse_forte', dict(threshold=0.6, binarize=True)),
++    ('e_forte', dict(threshold=0.6, binarize='220')),
++)
++
++
++def evaluate(feature_set, frame, binarize_for_matching, box_getter):
++    """Run every combat check the AI depends on and return name -> best score."""
++    results = {}
++    for name, options in CHECKS:
++        kwargs = {}
++        if 'threshold' in options:
++            kwargs['threshold'] = options['threshold']
++        if 'target_height' in options:
++            kwargs['target_height'] = options['target_height']
++        if 'box' in options:
++            kwargs['box'] = box_getter(options['box'])
++        if options.get('binarize') is True:
++            kwargs['frame_processor'] = binarize_for_matching
++        elif options.get('binarize'):
++            cutoff = int(options['binarize'])
++            kwargs['frame_processor'] = lambda img, cutoff=cutoff: binarize_for_matching(img, cutoff)
++        if name == 'mouse_forte':
++            kwargs.setdefault('horizontal_variance', 0.025)
++            kwargs.setdefault('vertical_variance', 0.015)
++        if name == 'e_forte':
++            kwargs.setdefault('horizontal_variance', 0.025)
++        try:
++            found = feature_set.find_feature(frame, name, **kwargs)
++        except Exception:  # noqa: BLE001
++            found = None
++        results[name] = max((float(item.confidence) for item in found), default=0.0)
++    return results
++
++
++def main() -> int:
++    args = parse_args()
++    import cv2
++
++    from ok import current_canvas_content_rect, og
++    from ok.feature.FeatureSet import FeatureSet
++    from src.task.BaseWWTask import binarize_for_matching
++
++    manager = None
++    if args.image:
++        frame = cv2.imread(str(args.image))
++        if frame is None:
++            print(f'读不到 {args.image}')
++            return 1
++        transform = {'mode': 'pad_16_9', 'crop_x': 0, 'crop_y': 64, 'offset_x': 130, 'offset_y': 0,
++                     'raw_size': (1728, 1182), 'canvas_size': (frame.shape[1], frame.shape[0]),
++                     'content_rect': (130, 0, frame.shape[1] - 260, frame.shape[0])}
++    else:
++        from ok.device.DeviceManager import DeviceManager
++        from ok.util.handler import ExitEvent
++
++        exit_event = ExitEvent()
++        manager = DeviceManager(okww_config.config, exit_event=exit_event)
++        manager.do_refresh(True)
++        manager.do_start(notify=False)
++        capture = manager.capture_method
++        frame = None
++        for _ in range(8):
++            frame = capture.do_get_frame()
++        if frame is None:
++            print('抓不到帧：确认游戏在前台（如果是自己在编辑器里看，请用 --image）')
++            return 1
++        transform = capture.canvas_transform
++
++    matching = okww_config.config['template_matching']
++    feature_set = FeatureSet(
++        False, matching['coco_feature_json'],
++        default_horizontal_variance=matching['default_horizontal_variance'],
++        default_vertical_variance=matching['default_vertical_variance'],
++        default_threshold=matching['default_threshold'],
++        feature_processor=matching['feature_processor'],
++        hcenter_features=matching['hcenter_features'],
++        vcenter_features=matching['vcenter_features'],
++    )
++    og.device_manager = type('D', (), {'capture_method': type('C', (), {'canvas_transform': transform})()})()
++    feature_set.content_rect_provider = current_canvas_content_rect
++    feature_set.check_size(frame)
++    feature_set.process_data(None)
++
++    width, height = frame.shape[1], frame.shape[0]
++    print(f'帧 {width}x{height}  画布模式 {transform["mode"]}  content_rect {transform["content_rect"]}\n')
++
++    def report(label, boxes, extra=''):
++        if not boxes:
++            print(f'  ❌ {label:34s} 无匹配   {extra}')
++            return
++        best = max(boxes, key=lambda item: float(item.confidence)) if isinstance(boxes, list) else boxes
++        print(f'  ✅ {label:34s} {float(best.confidence):.3f} @ ({int(best.x)},{int(best.y)})   {extra}')
++
++    print('战斗关键检测（按上游调用参数重放）：')
++    report('f_break_full (0.92)', feature_set.find_feature(frame, 'f_break_full', threshold=0.92))
++    search_box = type('B', (), {})()
++    from ok.feature.Box import Box
++
++    short = Box(round(width * 0.2), round(height * 0.2), round(width * 0.75), round(height * 0.8), 1, 'f_break_area')
++    report('f_break (box+720p)', feature_set.find_feature(frame, 'f_break', box=short, target_height=720))
++    report('boss_break_shield', feature_set.find_feature(frame, 'boss_break_shield', threshold=0.6))
++    report('boss_break_lock', feature_set.find_feature(frame, 'boss_break_lock', threshold=0.6))
++
++    # has_target() 的链：目标名模板 + 目标框
++    for box_name in ('box_target_enemy', 'box_target_enemy_long', 'target_box_long2', 'target_box_short'):
++        if box_name not in feature_set.box_dict:
++            print(f'  ⚠️  {box_name:34s} 无此框定义')
++            continue
++        box = feature_set.box_dict[box_name].scale(1.1)
++        best = None
++        for candidate in ('has_target', 'no_target'):
++            if candidate not in feature_set.box_dict:
++                continue
++            found = feature_set.find_feature(frame, candidate, box=box, threshold=args.threshold)
++            for item in found:
++                if best is None or float(item.confidence) > float(best.confidence):
++                    best = item
++        report(f'has_target in {box_name}', [best] if best else None, f'threshold={args.threshold}')
++
++    print('\n共鸣/技能检测（上游的 find_mouse_forte / find_e_forte）：')
++    report('mouse_forte (0.6, binarize)',
++           feature_set.find_feature(frame, 'mouse_forte', horizontal_variance=0.025, vertical_variance=0.015,
++                                    threshold=0.6, frame_processor=binarize_for_matching))
++    report('e_forte (0.6, binarize 220)',
++           feature_set.find_feature(frame, 'e_forte', horizontal_variance=0.025, threshold=0.6,
++                                    frame_processor=lambda img: binarize_for_matching(img, 220)))
++
++    if manager is None:
++        return 0
++
++    if args.live > 0:
++        live_probe(args, manager, feature_set, binarize_for_matching)
++
++    manager.close()
++    manager.hwnd_window.stop()
++    return 0
++
++
++def live_probe(args, manager, feature_set, binarize_for_matching) -> None:
++    """Fight for a while and report how each combat check behaves on real frames."""
++    import threading
++    import time
++
++    from ok import og
++
++    def box_getter(name):
++        return feature_set.box_dict[name].scale(1.1)
++
++    print(f'\n实战采样：{args.live:.0f} 秒，每 {args.sample_seconds:.0f} 秒一帧')
++
++    def run():
++        from ok import OK
++
++        headless = dict(okww_config.config)
++        headless.pop('gui', None)
++        headless['use_gui'] = False
++        app = OK(headless)
++        app.headless_app.start_controller.do_start(None)
++
++    threading.Thread(target=run, name='probe-fight', daemon=True).start()
++
++    samples = []
++    deadline = time.time() + args.live
++    index = 0
++    while time.time() < deadline:
++        frame = manager.capture_method.do_get_frame()
++        if frame is not None:
++            index += 1
++            scores = evaluate(feature_set, frame, binarize_for_matching, box_getter)
++            samples.append(scores)
++            passing = [f'{name}={score:.2f}' for name, score in scores.items() if score >= 0.6]
++            print(f'  样本 {index:3d}: 过阈 ' + (', '.join(passing) if passing else '（无）'))
++        time.sleep(args.sample_seconds)
++
++    executor = getattr(og, 'executor', None)
++    if executor is not None:
++        executor.stop()
++
++    if not samples:
++        print('没有采到帧')
++        return
++    print(f'\n{len(samples)} 帧统计（每项：命中率 / 最高分）：')
++    for name, _ in CHECKS:
++        values = [sample[name] for sample in samples]
++        hits = sum(1 for value in values if value >= 0.6)
++        print(f'  {name:20s} 过阈 {hits:3d}/{len(values)}  最高 {max(values):.3f}  中位 {sorted(values)[len(values) // 2]:.3f}')
++
++
++if __name__ == '__main__':
++    raise SystemExit(main())
+diff --git a/scripts/macos_farm_4c.py b/scripts/macos_farm_4c.py
+new file mode 100644
+index 0000000..a9076d8
+--- /dev/null
++++ b/scripts/macos_farm_4c.py
+@@ -0,0 +1,177 @@
++#!/usr/bin/env python3
++"""4C echo farming loop for macOS: boss challenge in, kill, absorb, repeat.
++
++Cost-4 echoes come from world bosses, and the F2 book's boss challenge is the fastest
++way to reach one: it teleports the character into the boss arena without spending
++waveplates (only the material claim costs them). The upstream task drives that flow
++with templates that are older than the installed client, so this script drives the
++*entry* with OCR and leaves the fighting and pickup to ok-ww's own trigger tasks
++(auto combat + auto pick), which is where the port's fixes live:
++
++  for each round:
++      OCR: F2 -> 讨伐强敌 -> 直接挑战 -> 开启挑战     (enter a boss arena)
++      trigger tasks: fight until the arena goes quiet, absorb whatever drops
++      OCR: 退出副本 / 返回 / leave the arena, then the next boss in the list
++
++    ../.venv/bin/python scripts/macos_farm_4c.py --rounds 5 --fight-seconds 180
++    ../.venv/bin/python scripts/macos_farm_4c.py --rounds 1 --fight-seconds 120 --dry-run
++"""
++
++from __future__ import annotations
++
++import argparse
++import os
++import sys
++import threading
++import time
++from pathlib import Path
++
++APP_DIR = Path(__file__).resolve().parents[1]
++REPO_ROOT = APP_DIR.parent
++for _candidate in (REPO_ROOT / 'ok-script', APP_DIR, APP_DIR / 'scripts'):
++    if str(_candidate) not in sys.path:
++        sys.path.insert(0, str(_candidate))
++os.chdir(APP_DIR)
++
++import config as okww_config  # noqa: E402
++
++EXIT_TEXTS = ('退出副本', '退出秘境', '离开', '返回大世界', '返回')
++FIGHT_KEYS = ('q', 'e', 'r', 't', 'f')          # skills the AI rotates through
++
++
++def parse_args():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument('--rounds', type=int, default=5, help='how many bosses to farm')
++    parser.add_argument('--fight-seconds', type=float, default=180.0, help='max fight time per boss')
++    parser.add_argument('--log', type=Path, default=APP_DIR / 'logs' / 'ok-script.log')
++    parser.add_argument('--dry-run', action='store_true', help='only enter the first arena, do not fight')
++    return parser.parse_args()
++
++
++def count_echoes(log_path: Path, since: float) -> list[str]:
++    if not log_path.is_file():
++        return []
++    stamp = time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(since))
++    return [line for line in log_path.read_text(encoding='utf-8', errors='ignore').splitlines()
++            if line[:19] >= stamp and 'echo collected' in line]
++
++
++def enter_arena() -> bool:
++    from macos_ui import Driver
++
++    driver = Driver.open()
++    try:
++        if driver.in_boss_arena():
++            print('   已经在 boss 场地里')
++            return True
++        return driver.enter_boss_challenge()
++    finally:
++        driver.close()
++
++
++def leave_arena() -> bool:
++    from macos_ui import Driver
++
++    driver = Driver.open()
++    try:
++        return driver.leave_current_instance()
++    finally:
++        driver.close()
++
++
++def settle_round() -> None:
++    """Claim a cleared reward and clear a wipe screen, then report what happened."""
++    from macos_ui import Driver
++
++    driver = Driver.open()
++    try:
++        if driver.claim_reward_if_any():
++            print('    已领取奖励')
++        if driver.handle_death_screen():
++            print('    已处理死亡/结算界面')
++    finally:
++        driver.close()
++
++
++def fight(seconds: float, started_at: float, log_path: Path) -> None:
++    """Let ok-ww's trigger tasks fight and pick up for a bounded time.
++
++    Note: run_task(task='AutoCombatTask') would *disable* the other trigger tasks,
++    including auto pick, so the app is started with the whole trigger set instead
++    (the same way the GUI's Start button does when no one-time task is selected).
++    """
++    from ok import OK, og
++
++    def run():
++        try:
++            headless = dict(okww_config.config)
++            headless.pop('gui', None)
++            headless['use_gui'] = False
++            app = OK(headless)  # noqa: F841 - keeps the app alive for the run
++            app.headless_app.start_controller.do_start(None)
++        except BaseException as error:  # noqa: BLE001
++            print(f'   战斗任务结束: {type(error).__name__}: {error}')
++
++    thread = threading.Thread(target=run, name='4c-fight', daemon=True)
++    thread.start()
++
++    deadline = time.time() + seconds
++    last = 0.0
++    while time.time() < deadline and thread.is_alive():
++        time.sleep(2)
++        if time.time() - last >= 30:
++            last = time.time()
++            echoes = count_echoes(log_path, started_at)
++            print(f'   战斗中… 已运行 {time.time() - started_at:5.0f}s，声骸 {len(echoes)} 个')
++
++    if thread.is_alive():
++        executor = getattr(og, 'executor', None)
++        if executor is not None:
++            executor.stop()
++        thread.join(timeout=10)
++
++
++def main() -> int:
++    args = parse_args()
++    session_started = time.time()
++    print(f'4C 声骸循环：{args.rounds} 轮，每轮最多打 {args.fight_seconds:.0f} 秒')
++
++    for round_index in range(1, args.rounds + 1):
++        print(f'\n=== 第 {round_index}/{args.rounds} 轮 ===')
++        print('  ① OCR 进入 boss 挑战…')
++        if not enter_arena():
++            print('  进入失败（检查：游戏是否在前台、图鉴是否可打开）')
++            break
++
++        if args.dry_run:
++            print('  --dry-run：不战斗，直接退出')
++            leave_arena()
++            continue
++
++        round_started = time.time()
++        print(f'  ② 自动战斗（最多 {args.fight_seconds:.0f} 秒，自动吸声骸）…')
++        fight(args.fight_seconds, session_started, args.log)
++        echoes = count_echoes(args.log, round_started)
++        print(f'  本轮声骸 {len(echoes)} 个，用时 {time.time() - round_started:.0f}s')
++
++        print('  ③ 结算/领取（被打死也照常处理，不中断循环）…')
++        settle_round()
++
++        print('  ④ 离场，准备下一个…')
++        if not leave_arena():
++            print('  没确认退出（可能是自动结算倒计时），等 12 秒再继续')
++            time.sleep(12)
++
++    total = count_echoes(args.log, session_started)
++    print('\n' + '=' * 62)
++    print(f'4C 循环结束：{(time.time() - session_started) / 60:.1f} 分钟，共吸到 {len(total)} 个声骸')
++    for line in total[-5:]:
++        print(f'  {line.strip()[:120]}')
++    if not total:
++        print('  没有声骸记录：确认 boss 已被击杀（未击杀不会掉落），以及自动拾取是否在运行')
++        print('  可用 scripts/soak_report.py 看输入是否被跳过、抓帧是否停滞')
++    return 0 if total else 1
++
++
++if __name__ == '__main__':
++    raise SystemExit(main())
+diff --git a/scripts/macos_ui.py b/scripts/macos_ui.py
+index 04faee8..16de9ef 100644
+--- a/scripts/macos_ui.py
++++ b/scripts/macos_ui.py
+@@ -36,6 +36,13 @@ BOSS_CHALLENGE_STEPS = (
+ )
+ TACET_FIELD_HINT = '清理无音区'
+ BOSS_ARENA_HINTS = ('击败敌人', '讨伐', 'Lv.')
++# A modal 「提示」 dialog blocks every click behind it (measured: it made the F2 book
++# navigation fail with "找不到「讨伐强敌」" while the dialog asked 确认离开).
++DIALOG_TITLES = ('提示', '确认', '确定')
++LEAVE_TEXTS = ('确认离开', '退出副本', '退出秘境', '返回大世界')
++# A wipe shows its own screen; the loop must clear it and move on, the way ok-ww's
++# revive flow does, instead of aborting the farm.
++DEATH_TEXTS = ('复活', '原地复活', '返回主城', '返回村庄', '放弃挑战', '挑战失败', '重新挑战')
+ 
+ 
+ def ocr_items(lib, frame):
+@@ -108,8 +115,14 @@ class Driver:
+         self.helper.run('key', 'press', key, 25, timeout=5)
+         time.sleep(wait)
+ 
+-    def click(self, needle, wait=1.5, frame=None):
+-        match = self.find(needle, frame=frame)
++    def click(self, needle, wait=1.5, frame=None, attempts=3):
++        """Find and click a text, retrying because menus need a moment to render."""
++        match = None
++        for attempt in range(max(1, attempts)):
++            match = self.find(needle, frame=frame if attempt == 0 else None)
++            if match is not None:
++                break
++            time.sleep(1.2)
+         if match is None:
+             return False
+         text, score, (canvas_x, canvas_y) = match
+@@ -121,19 +134,112 @@ class Driver:
+         time.sleep(wait)
+         return True
+ 
+-    def run_steps(self, steps, success_check, label: str) -> bool:
++    def run_steps(self, steps, success_check, label: str, leave_first=True) -> bool:
+         if success_check():
+             print(f'  {label}：已经在目标场景里，跳过')
+             return True
+-        for step_label, key, text, wait in steps:
++        # Leaving an arena pops a confirmation dialog that would otherwise swallow the
++        # menu key and make every later click fail.
++        if leave_first:
++            self.clear_blocking_dialog(prefer_leave=True)
++        for index, (step_label, key, text, wait) in enumerate(steps):
+             print(f'  {step_label}…')
+             if key:
+                 self.press(key, wait=wait)
+             if text and not self.click(text, wait=wait):
+-                print(f'    找不到「{text}」')
+-                return False
++                # A menu key can be swallowed while the previous screen is still
++                # animating; re-press once before giving up.
++                if key:
++                    self.press(key, wait=wait)
++                if not self.click(text, wait=wait):
++                    print(f'    找不到「{text}」')
++                    return False
++            if index == 0 and key:
++                time.sleep(0.5)
+         return success_check()
+ 
++    def blocking_dialog(self):
++        """Return True when a modal confirmation dialog is covering the screen."""
++        texts = self.texts()
++        strong = [text for text, score, _ in texts if score >= 0.6]
++        if any('提示' == text.strip() for text in strong) and any(
++                text.strip() in ('确认', '取消', '确定') for text in strong):
++            return True
++        return any('确认离开' in text for text in strong)
++
++    def handle_death_screen(self) -> bool:
++        """Leave a wipe / revive screen so the next round can start."""
++        handled = False
++        for _ in range(3):
++            texts = [text for text, score, _ in self.texts() if score >= 0.5]
++            hit = next((word for word in DEATH_TEXTS for text in texts if word in text), None)
++            if hit is None:
++                return handled
++            print(f'    检测到死亡/结算界面「{hit}」，点它继续')
++            for candidate in ('返回主城', '返回村庄', '复活', '原地复活', '放弃挑战', '重新挑战'):
++                if any(candidate in text for text in texts) and self.click(candidate, wait=3.0):
++                    handled = True
++                    break
++            else:
++                self.press('esc', wait=2.0)
++                handled = True
++        return handled
++
++    def clear_blocking_dialog(self, prefer_leave=False) -> bool:
++        """Dismiss a modal dialog so the intended screen becomes reachable."""
++        cleared = False
++        for _ in range(3):
++            if not self.blocking_dialog():
++                return cleared
++            print(f'    检测到模态弹窗，{"确认离开" if prefer_leave else "尝试关闭"}…')
++            if prefer_leave and self.click('确认', wait=3.0):
++                cleared = True
++                continue
++            if self.click('取消', wait=2.0):
++                cleared = True
++                continue
++            self.press('esc', wait=2.0)
++            cleared = True
++        return cleared
++
++    def in_world(self, texts=None):
++        """True when the open-world HUD is up (health / level readouts are present).
++
++        Loading screens have no HUD text, which is what makes this a usable signal to
++        wait on before sending menu keys: a key pressed during loading is swallowed.
++        """
++        import re as _re
++
++        texts = texts if texts is not None else [text for text, score, _ in self.texts() if score >= 0.5]
++        return any(_re.search(r'\d+/\d+', text) or 'Lv.' in text for text in texts)
++
++    def wait_for_world(self, timeout=45.0) -> bool:
++        deadline = time.time() + timeout
++        while time.time() < deadline:
++            if self.blocking_dialog():
++                self.clear_blocking_dialog(prefer_leave=True)
++                continue
++            texts = [text for text, score, _ in self.texts() if score >= 0.5]
++            if any('击败敌人' in text for text in texts):
++                time.sleep(1.5)
++                continue
++            if self.in_world(texts):
++                return True
++            time.sleep(1.5)
++        return False
++
++    def claim_reward_if_any(self) -> bool:
++        """Claim a cleared boss/domain reward (the C4 echo is in it)."""
++        texts = [text for text, score, _ in self.texts() if score >= 0.5]
++        if not any('领取奖励' in text or '结算' in text for text in texts):
++            return False
++        self.press('f', wait=1.5)
++        for _ in range(3):
++            if self.click('领取奖励', wait=2.0):
++                return True
++            self.press('f', wait=1.5)
++        return False
++
+     def in_tacet_field(self):
+         return self.find(TACET_FIELD_HINT) is not None
+ 
+@@ -150,6 +256,16 @@ class Driver:
+     def enter_boss_challenge(self):
+         return self.run_steps(BOSS_CHALLENGE_STEPS, self.in_boss_arena, '世界 boss')
+ 
++    def leave_current_instance(self):
++        """Leave a boss arena / tacet field, answering the confirmation dialog."""
++        if not (self.in_boss_arena() or self.in_tacet_field()):
++            return True
++        for text in ('退出副本', '返回大世界', '退出秘境'):
++            if self.click(text, wait=2.5):
++                break
++        self.clear_blocking_dialog(prefer_leave=True)
++        return self.wait_for_world(timeout=40.0)
++
+     def list_texts(self):
+         for text, score, (cx, cy) in self.texts():
+             print(f'  {score:4.2f}  ({cx:5.0f},{cy:5.0f})  {text}')
+-- 
+2.56.1
+

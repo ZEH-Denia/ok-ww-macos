@@ -1,0 +1,82 @@
+From 72c5094499d54fbf6d6cabaac05b2c6049ad6534 Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Wed, 7 Oct 2026 16:51:08 +0800
+Subject: [PATCH 33/35] fix(macos): prefer the window size that was last known
+ to work
+
+The game keeps several windows around, and the tracker picked by largest area, so it
+could switch to one of them (measured: an SCK frame of 3456x2168 for a window that is
+864x591 points) and the whole canvas then locked onto the wrong window. The size of the
+last window that produced a usable frame is remembered and wins over area, which keeps
+selection pinned to the real content window.
+---
+ ok/device/capture_methods/macos_cgwindow.py |  6 +++++
+ ok/platform/macos/window.py                 | 26 ++++++++++++++++++++-
+ 2 files changed, 31 insertions(+), 1 deletion(-)
+
+diff --git a/ok/device/capture_methods/macos_cgwindow.py b/ok/device/capture_methods/macos_cgwindow.py
+index f753cde..9f3146e 100644
+--- a/ok/device/capture_methods/macos_cgwindow.py
++++ b/ok/device/capture_methods/macos_cgwindow.py
+@@ -148,6 +148,12 @@ class CGWindowListCaptureMethod(MacCanvasMapping, BaseCaptureMethod):
+         # convert frame pixels back to window points with it: a stale (point sized)
+         # value silently puts every click at half distance from the window origin.
+         self.mac_window.update_frame_size(native.shape[1], native.shape[0])
++        # A frame that arrived is proof the window is the right one: remember its size so
++        # the tracker prefers it over the game's other windows (see _select_window).
++        remember = getattr(self.mac_window, 'remember_good_size', None)
++        if callable(remember):
++            scale = float(getattr(self, 'capture_scale', 2.0) or 2.0)
++            remember(int(round(native.shape[1] / scale)), int(round(native.shape[0] / scale)))
+         frame = self._scale_native(native)
+         canvas = self._normalize_content_frame(frame)
+         if not self._logged_geometry:
+diff --git a/ok/platform/macos/window.py b/ok/platform/macos/window.py
+index 7251488..7f62609 100644
+--- a/ok/platform/macos/window.py
++++ b/ok/platform/macos/window.py
+@@ -227,8 +227,23 @@ class MacWindow:
+             selected.append(window)
+         if not selected:
+             return None
++        # The game keeps several windows around (a content window, title strips, and
++        # sometimes a full-screen-sized one), and picking the wrong one is silently
++        # destructive: the canvas locks onto it and every detection fails. The size of
++        # the last window that actually worked is the most reliable discriminator, so it
++        # wins over "largest area".
++        known = getattr(self, '_known_good_size', None)
++
++        def size_matches(item):
++            if not known:
++                return False
++            width, height = known
++            return (abs(item.width - width) <= max(8, width * 0.05)
++                    and abs(item.height - height) <= max(8, height * 0.05))
++
+         selected.sort(
+             key=lambda item: (
++                size_matches(item),
+                 item.window_id == self.window_id,
+                 item.active,
+                 item.on_screen,
+@@ -236,7 +251,16 @@ class MacWindow:
+             ),
+             reverse=True,
+         )
+-        return selected[0]
++        chosen = selected[0]
++        if size_matches(chosen):
++            logger.debug(f'window {chosen.window_id} matches the last working size {known}')
++        return chosen
++
++    def remember_good_size(self, width, height):
++        """Record the size of a window that just produced a usable frame."""
++        if width and height and (width, height) != getattr(self, '_known_good_size', None):
++            self._known_good_size = (width, height)
++            logger.debug(f'remembering working window size {width}x{height}')
+ 
+     def find(self) -> MacWindowInfo | None:
+         windows = [
+-- 
+2.56.1
+

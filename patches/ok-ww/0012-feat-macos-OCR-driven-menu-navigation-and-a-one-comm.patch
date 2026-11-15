@@ -1,0 +1,514 @@
+From dd954a7d2da0a1bca2502d46d9c5b0e6e4b2eb21 Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Sun, 4 Oct 2026 19:56:30 +0800
+Subject: [PATCH 12/48] feat(macos): OCR driven menu navigation and a one
+ command echo farm entry
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Several F2 book templates are older than the installed client (boss_proceed, the
+book tabs and the boss buttons match nothing here), so the upstream teleport route
+cannot drive the menus. OCR reads this client's Chinese UI at ~1.00 confidence, so:
+
+* macos_menu_click.py finds and clicks any on-screen text through the normal canvas
+  -> global point conversion (--list dumps everything the OCR sees)
+* macos_farm_echo.py walks F2 -> 无音清剿 -> 直接挑战 -> 开启挑战 by text, then hands
+  over to FarmEchoTask and reports the echoes it collected
+* macos_world_farm.py runs the trigger tasks (auto combat/pick) in the open world
+
+Verified live: entering the tacet field by OCR works, the task reports in_realm
+True, recognises the party, enters combat, switches characters and lands damage
+(damage numbers and enemy health bars change), with zero skipped input.
+---
+ scripts/macos_farm_echo.py  | 203 ++++++++++++++++++++++++++++++++++++
+ scripts/macos_menu_click.py | 117 +++++++++++++++++++++
+ scripts/macos_world_farm.py | 142 +++++++++++++++++++++++++
+ 3 files changed, 462 insertions(+)
+ create mode 100644 scripts/macos_farm_echo.py
+ create mode 100644 scripts/macos_menu_click.py
+ create mode 100644 scripts/macos_world_farm.py
+
+diff --git a/scripts/macos_farm_echo.py b/scripts/macos_farm_echo.py
+new file mode 100644
+index 0000000..3470627
+--- /dev/null
++++ b/scripts/macos_farm_echo.py
+@@ -0,0 +1,203 @@
++#!/usr/bin/env python3
++"""One command echo farming for macOS: enter a tacet field and start the loop.
++
++Several of ok-ww's F2 book templates are older than the installed client, so the
++upstream "teleport to boss" route cannot drive the menus here. This entry uses OCR
++(the same engine the tasks use, which reads this client's Chinese UI at ~1.00
++confidence) to walk the book, then hands over to the normal FarmEchoTask loop:
++
++    F2 book -> 无音清剿 -> 直接挑战 -> 开启挑战 -> FarmEchoTask
++
++    ../.venv/bin/python scripts/macos_farm_echo.py --minutes 30
++    ../.venv/bin/python scripts/macos_farm_echo.py --minutes 30 --skip-enter   # already inside
++"""
++
++from __future__ import annotations
++
++import argparse
++import os
++import sys
++import threading
++import time
++from pathlib import Path
++
++APP_DIR = Path(__file__).resolve().parents[1]
++REPO_ROOT = APP_DIR.parent
++for candidate in (REPO_ROOT / 'ok-script', APP_DIR):
++    if str(candidate) not in sys.path:
++        sys.path.insert(0, str(candidate))
++os.chdir(APP_DIR)
++
++import config as okww_config  # noqa: E402
++
++# (label, key to press first, text to click, seconds to wait afterwards)
++BOOK_STEPS = (
++    ('打开图鉴', 'f2', None, 2.5),
++    ('进入无音清剿页', None, '无音清剿', 2.5),
++    ('选择副本', None, '直接挑战', 3.0),
++    ('开始挑战', None, '开启挑战', 14.0),
++)
++IN_DOMAIN_HINT = '清理无音区'
++
++
++def parse_args():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument('--minutes', type=float, default=30.0)
++    parser.add_argument('--skip-enter', action='store_true', help='assume the character is already inside')
++    parser.add_argument('--log', type=Path, default=APP_DIR / 'logs' / 'ok-script.log')
++    return parser.parse_args()
++
++
++def ocr_items(lib, frame):
++    result = lib.ocr(frame)
++    items = result[0] if result and isinstance(result[0], list) and result[0] and isinstance(result[0][0], (list, tuple)) else result
++    parsed = []
++    for item in items or []:
++        try:
++            box, (text, score) = item[0], item[1]
++        except (IndexError, TypeError, ValueError):
++            continue
++        parsed.append((str(text), float(score),
++                       (sum(point[0] for point in box) / 4, sum(point[1] for point in box) / 4)))
++    return parsed
++
++
++class Driver:
++    def __init__(self, manager, helper, lib):
++        self.manager = manager
++        self.capture = manager.capture_method
++        self.window = manager.hwnd_window
++        self.helper = helper
++        self.lib = lib
++
++    def frame(self):
++        for _ in range(6):
++            frame = self.capture.do_get_frame()
++        return frame
++
++    def texts(self, frame=None):
++        return ocr_items(self.lib, frame if frame is not None else self.frame())
++
++    def find(self, needle, frame=None):
++        matches = [item for item in self.texts(frame) if needle in item[0] and item[1] >= 0.5]
++        if not matches:
++            return None
++        matches.sort(key=lambda item: -item[1])
++        return matches[0]
++
++    def press(self, key, wait=1.0):
++        self.window.bring_to_front()
++        time.sleep(0.3)
++        self.helper.run('key', 'press', key, 25, timeout=5)
++        time.sleep(wait)
++
++    def click(self, needle, wait=1.5):
++        match = self.find(needle)
++        if match is None:
++            return False
++        text, score, (canvas_x, canvas_y) = match
++        global_x, global_y = self.capture.get_abs_cords(canvas_x, canvas_y)
++        self.window.bring_to_front()
++        time.sleep(0.3)
++        self.helper.run('mouse', 'click', global_x, global_y, 'left', 30, timeout=5)
++        print(f'    点击「{text}」({score:.2f}) 画布({canvas_x:.0f},{canvas_y:.0f}) → 全局({global_x:.0f},{global_y:.0f})')
++        time.sleep(wait)
++        return True
++
++    def in_domain(self):
++        return self.find(IN_DOMAIN_HINT) is not None
++
++
++def enter_domain(driver: Driver) -> bool:
++    if driver.in_domain():
++        print('  已经在无音区里，跳过进入流程')
++        return True
++    for label, key, text, wait in BOOK_STEPS:
++        print(f'  {label}…')
++        if key:
++            driver.press(key, wait=wait)
++        if text and not driver.click(text, wait=wait):
++            print(f'    找不到「{text}」，进入流程中断')
++            return False
++    if driver.in_domain():
++        print('  ✅ 已进入无音区')
++        return True
++    print('  ⚠️  没检测到「清理无音区」提示，可能还在加载或被拦住了（检查游戏内是否有弹窗）')
++    return False
++
++
++def main() -> int:
++    args = parse_args()
++    started_at = time.time()
++    from ok import OK, og
++    from ok.device.DeviceManager import DeviceManager
++    from ok.platform.macos.helper import MacOSHelper
++    from ok.util.handler import ExitEvent
++    from onnxocr.onnx_paddleocr import ONNXPaddleOcr
++
++    exit_event = ExitEvent()
++    manager = DeviceManager(okww_config.config, exit_event=exit_event)
++    manager.do_refresh(True)
++    manager.do_start(notify=False)
++    driver = Driver(manager, MacOSHelper(), ONNXPaddleOcr(use_npu=False, use_openvino=False))
++
++    try:
++        if not args.skip_enter:
++            print('进入无音区（OCR 导航，不依赖模板）：')
++            if not enter_domain(driver):
++                print('进本失败，仍然尝试直接开任务（若已在副本内可加 --skip-enter）')
++    finally:
++        manager.close()
++        driver.window.stop()
++        exit_event.set()
++
++    headless = dict(okww_config.config)
++    headless.pop('gui', None)
++    headless['use_gui'] = False
++    headless['trigger_tasks'] = []           # 只用一次性任务，避免触发任务抢输入
++    headless['onetime_tasks'] = [['src.task.FarmEchoTask', 'FarmEchoTask']]
++
++    print(f'\n启动刷声骸任务，最多 {args.minutes:.1f} 分钟（F9 或左上角可随时停）')
++    from ok import run_task
++
++    thread = threading.Thread(
++        target=lambda: run_task(headless, task='FarmEchoTask'), name='farm', daemon=True)
++    thread.start()
++
++    deadline = started_at + args.minutes * 60
++    last = 0.0
++    while time.time() < deadline and thread.is_alive():
++        time.sleep(2)
++        now = time.time()
++        if now - last >= 60:
++            last = now
++            echoes = read_echoes(args.log, started_at)
++            print(f'  t={now - started_at:5.0f}s  已吸声骸 {len(echoes)} 个'
++                  + (f'（最近：{echoes[-1][:80]}）' if echoes else ''), flush=True)
++
++    if thread.is_alive():
++        executor = getattr(og, 'executor', None)
++        if executor is not None:
++            executor.stop()
++        thread.join(timeout=10)
++
++    echoes = read_echoes(args.log, started_at)
++    print('\n' + '=' * 62)
++    print(f'刷声骸结束：本次运行 {(time.time() - started_at) / 60:.1f} 分钟，吸到 {len(echoes)} 个声骸')
++    for line in echoes[-5:]:
++        print(f'  {line.strip()[:120]}')
++    if not echoes:
++        print('  没有声骸记录：确认副本已通关（清完 4 波）且「Echo Pickup Method」能被识别')
++    return 0
++
++
++def read_echoes(log_path: Path, started_at: float) -> list[str]:
++    if not log_path.is_file():
++        return []
++    stamp = time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(started_at))
++    return [line for line in log_path.read_text(encoding='utf-8', errors='ignore').splitlines()
++            if line[:19] >= stamp and 'echo collected' in line]
++
++
++if __name__ == '__main__':
++    raise SystemExit(main())
+diff --git a/scripts/macos_menu_click.py b/scripts/macos_menu_click.py
+new file mode 100644
+index 0000000..0cac126
+--- /dev/null
++++ b/scripts/macos_menu_click.py
+@@ -0,0 +1,117 @@
++#!/usr/bin/env python3
++"""Find and click game UI text by OCR.
++
++Some of ok-ww's menu templates are older than the installed client (the F2 book
++entries and boss buttons match nothing on this build), which makes menu driven
++flows flaky. This tool gives a template free way to drive those screens: it reads
++the live frame with the same OCR engine the tasks use, finds the requested text and
++clicks its centre, going through the normal canvas -> frame -> window point -> global
++point conversion.
++
++    ../.venv/bin/python scripts/macos_menu_click.py --list
++    ../.venv/bin/python scripts/macos_menu_click.py --text 无音清剿
++    ../.venv/bin/python scripts/macos_menu_click.py --text 单人挑战 --click --wait 2
++"""
++
++from __future__ import annotations
++
++import argparse
++import os
++import sys
++import time
++from pathlib import Path
++
++APP_DIR = Path(__file__).resolve().parents[1]
++REPO_ROOT = APP_DIR.parent
++for candidate in (REPO_ROOT / 'ok-script', APP_DIR):
++    if str(candidate) not in sys.path:
++        sys.path.insert(0, str(candidate))
++os.chdir(APP_DIR)
++
++import config as okww_config  # noqa: E402
++
++
++def parse_args():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument('--text', help='text to look for (substring match)')
++    parser.add_argument('--list', action='store_true', help='print every recognised text and exit')
++    parser.add_argument('--click', action='store_true', help='click the match')
++    parser.add_argument('--wait', type=float, default=1.0, help='seconds to wait after the click')
++    parser.add_argument('--min-score', type=float, default=0.5)
++    parser.add_argument('--key', help='send this key first (e.g. f2 to open the book)')
++    return parser.parse_args()
++
++
++def ocr_items(lib, frame):
++    result = lib.ocr(frame)
++    items = result[0] if result and isinstance(result[0], list) and result[0] and isinstance(result[0][0], (list, tuple)) else result
++    parsed = []
++    for item in items or []:
++        try:
++            box, (text, score) = item[0], item[1]
++        except (IndexError, TypeError, ValueError):
++            continue
++        centre = (sum(point[0] for point in box) / 4, sum(point[1] for point in box) / 4)
++        parsed.append((str(text), float(score), centre))
++    return parsed
++
++
++def main() -> int:
++    args = parse_args()
++    from ok.device.DeviceManager import DeviceManager
++    from ok.platform.macos.helper import MacOSHelper
++    from ok.util.handler import ExitEvent
++    from onnxocr.onnx_paddleocr import ONNXPaddleOcr
++
++    exit_event = ExitEvent()
++    manager = DeviceManager(okww_config.config, exit_event=exit_event)
++    manager.do_refresh(True)
++    manager.do_start(notify=False)
++    capture = manager.capture_method
++    window = manager.hwnd_window
++    helper = MacOSHelper()
++
++    try:
++        if args.key:
++            window.bring_to_front()
++            time.sleep(0.4)
++            helper.run('key', 'press', args.key, 25, timeout=5)
++            time.sleep(max(1.0, args.wait))
++
++        for _ in range(6):
++            frame = capture.do_get_frame()
++        lib = ONNXPaddleOcr(use_npu=False, use_openvino=False)
++        items = ocr_items(lib, frame)
++        transform = capture.canvas_transform
++        print(f'画布 {frame.shape[1]}x{frame.shape[0]} 模式 {transform["mode"]} '
++              f'content_rect {transform["content_rect"]}  识别 {len(items)} 段文字')
++
++        if args.list or not args.text:
++            for text, score, (cx, cy) in items:
++                print(f'  {score:4.2f}  ({cx:5.0f},{cy:5.0f})  {text}')
++            return 0
++
++        matches = [(text, score, centre) for text, score, centre in items
++                   if args.text in text and score >= args.min_score]
++        if not matches:
++            print(f'没有找到「{args.text}」')
++            return 1
++        matches.sort(key=lambda item: -item[1])
++        text, score, (cx, cy) = matches[0]
++        global_x, global_y = capture.get_abs_cords(cx, cy)
++        print(f'找到「{text}」置信度 {score:.2f}，画布中心 ({cx:.0f},{cy:.0f}) → 全局 ({global_x:.0f},{global_y:.0f})')
++        if args.click:
++            window.bring_to_front()
++            time.sleep(0.3)
++            helper.run('mouse', 'click', global_x, global_y, 'left', 30, timeout=5)
++            time.sleep(max(0.5, args.wait))
++            print('已点击')
++        return 0
++    finally:
++        manager.close()
++        window.stop()
++        exit_event.set()
++
++
++if __name__ == '__main__':
++    raise SystemExit(main())
+diff --git a/scripts/macos_world_farm.py b/scripts/macos_world_farm.py
+new file mode 100644
+index 0000000..3fe3ec7
+--- /dev/null
++++ b/scripts/macos_world_farm.py
+@@ -0,0 +1,142 @@
++#!/usr/bin/env python3
++"""Run ok-ww's trigger tasks (auto combat + auto pick) in the open world and roam.
++
++This is the macOS acceptance path that needs no game-side setup: instead of the
++4C boss loop, it enables the trigger tasks the GUI would run, then walks the
++character around so that open-world enemies are met, auto-combat fights them and
++auto-pick absorbs whatever drops. Echo pickups land in the log as
++``echo collected: count=...`` which ``scripts/soak_report.py`` turns into a verdict.
++
++    ../.venv/bin/python scripts/macos_world_farm.py --minutes 10
++    ../.venv/bin/python scripts/macos_world_farm.py --minutes 10 --no-roam
++"""
++
++from __future__ import annotations
++
++import argparse
++import os
++import random
++import sys
++import threading
++import time
++from pathlib import Path
++
++APP_DIR = Path(__file__).resolve().parents[1]
++REPO_ROOT = APP_DIR.parent
++for candidate in (REPO_ROOT / 'ok-script', APP_DIR):
++    if str(candidate) not in sys.path:
++        sys.path.insert(0, str(candidate))
++os.chdir(APP_DIR)
++
++import config as okww_config  # noqa: E402
++
++WALK_KEY = 'w'
++
++
++def parse_args():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument('--minutes', type=float, default=10.0)
++    parser.add_argument('--no-roam', action='store_true', help='do not send movement keys')
++    parser.add_argument('--log', type=Path, default=APP_DIR / 'logs' / 'ok-script.log')
++    return parser.parse_args()
++
++
++def log_lines_since(path: Path, started_at: float) -> list[str]:
++    if not path.is_file():
++        return []
++    stamp = time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(started_at))
++    return [line for line in path.read_text(encoding='utf-8', errors='ignore').splitlines()
++            if line[:19] >= stamp]
++
++
++def count(lines: list[str], *needles: str) -> int:
++    return sum(1 for line in lines if any(n.lower() in line.lower() for n in needles))
++
++
++def roam(helper, stop_event: threading.Event) -> None:
++    """Walk around with occasional turns so open-world enemies are met."""
++    while not stop_event.is_set():
++        direction = random.choice(['w', 'w', 'w', 'a', 'd'])
++        duration = random.uniform(1.5, 3.5)
++        helper.run('key', 'down', direction, 25, timeout=5)
++        time.sleep(duration)
++        helper.run('key', 'up', direction, 25, timeout=5)
++        if random.random() < 0.35:
++            helper.run('key', 'press', 'space', 25, timeout=5)   # climb / dash
++        time.sleep(0.4)
++
++
++def main() -> int:
++    args = parse_args()
++    from ok import OK, og
++
++    started_at = time.time()
++    deadline = started_at + args.minutes * 60
++
++    headless = dict(okww_config.config)
++    headless.pop('gui', None)
++    headless['use_gui'] = False
++
++    print(f'大世界挂机：启用触发器任务（自动战斗/自动拾取等），最多 {args.minutes:.1f} 分钟')
++    app = OK(headless)
++    stop_event = threading.Event()
++
++    def start_tasks():
++        try:
++            app.headless_app.start_controller.do_start(None)
++        except BaseException as error:  # noqa: BLE001
++            print(f'任务启动失败: {type(error).__name__}: {error}')
++
++    threading.Thread(target=start_tasks, name='world-farm', daemon=True).start()
++
++    helper = None
++    if not args.no_roam:
++        from ok.platform.macos.helper import MacOSHelper
++
++        helper = MacOSHelper()
++        threading.Thread(target=roam, args=(helper, stop_event), name='roam', daemon=True).start()
++
++    last_report = 0.0
++    while time.time() < deadline:
++        time.sleep(2)
++        now = time.time()
++        if now - last_report >= 30:
++            last_report = now
++            lines = log_lines_since(args.log, started_at)
++            fights = count(lines, 'combat', 'in_combat')
++            picks = count(lines, 'echo collected', 'absorb', 'pick')
++            print(f'  t={now - started_at:5.0f}s  战斗相关日志 {fights:4d}  拾取/声骸 {picks:3d}  '
++                  f'（最近：{lines[-1][:80] if lines else "无"}）', flush=True)
++
++    stop_event.set()
++    if helper is not None:
++        for key in ('w', 'a', 's', 'd', 'space'):
++            helper.run('key', 'up', key, 25, timeout=5)
++    try:
++        executor = getattr(og, 'executor', None)
++        if executor is not None:
++            executor.stop()
++    except Exception as error:  # noqa: BLE001
++        print(f'停止任务失败: {error}')
++
++    lines = log_lines_since(args.log, started_at)
++    print('\n' + '=' * 62)
++    print(f'大世界挂机小结（{args.minutes:.1f} 分钟，{len(lines)} 行新日志）')
++    print('=' * 62)
++    for label, needles in (
++        ('进入战斗', ('in_combat', 'combat start', 'has_target')),
++        ('战斗动作', ('attack', 'skill', 'liberation', 'dodge')),
++        ('拾取声骸', ('echo collected', 'absorb', 'pick_')),
++        ('移动决策', ('direction', 'walk', 'canvas')),
++        ('异常', ('Traceback', 'Exception:', 'ERROR')),
++    ):
++        print(f'  {label}: {count(lines, *needles)} 次')
++    echoes = [line for line in lines if 'echo collected' in line]
++    print(f'\n声骸掉落记录 {len(echoes)} 条：')
++    for line in echoes[-5:]:
++        print(f'  {line.strip()[:140]}')
++    return 0
++
++
++if __name__ == '__main__':
++    raise SystemExit(main())
+-- 
+2.56.1
+

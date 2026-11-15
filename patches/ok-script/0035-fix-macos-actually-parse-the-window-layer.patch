@@ -1,0 +1,38 @@
+From 4d04ce9884f532e6dc272fb96c9b956238e96a29 Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Wed, 7 Oct 2026 17:02:34 +0800
+Subject: [PATCH 35/35] fix(macos): actually parse the window layer
+
+The layer filter added a moment ago had no effect: MacWindowInfo.from_dict() dropped the
+new field, so every window looked like layer 0 and the largest one still won - the
+offline self-check caught exactly that (it selected the Dock-sized layer window). The
+field is now part of the record.
+---
+ ok/platform/macos/window.py | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/ok/platform/macos/window.py b/ok/platform/macos/window.py
+index 9b19728..071434d 100644
+--- a/ok/platform/macos/window.py
++++ b/ok/platform/macos/window.py
+@@ -28,6 +28,9 @@ class MacWindowInfo:
+     height: float
+     on_screen: bool
+     active: bool
++    # Normal app windows sit on layer 0; the menu bar, Dock and floating widgets do not,
++    # which is how the game's extra windows are told apart from its content window.
++    layer: int = 0
+ 
+     @classmethod
+     def from_dict(cls, value: dict) -> "MacWindowInfo":
+@@ -43,6 +46,7 @@ class MacWindowInfo:
+             height=float(value.get("height", 0)),
+             on_screen=bool(value.get("onScreen", False)),
+             active=bool(value.get("active", False)),
++            layer=int(value.get("layer", 0) or 0),
+         )
+ 
+ 
+-- 
+2.56.1
+

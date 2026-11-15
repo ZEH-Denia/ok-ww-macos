@@ -1,0 +1,153 @@
+From cd46221b739b2cfd83164f28de9e530782500248 Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Sun, 4 Oct 2026 23:19:21 +0800
+Subject: [PATCH 37/48] fix(macos): wait for the echo to land instead of
+ judging the ground early
+
+The player asked why an echo lying right in front of the character was not absorbed.
+The log answers it: the objective reported the challenge cleared at 23:15:12, the drop
+only appeared on the ground at 23:15:29 ("yolo found echo [echo_0.42]"), and the eight
+second window had already moved on to the next round - an echo was lost while the bot
+stood next to it.
+
+The pickup now waits in place for up to twenty seconds for the drop to land, pressing F
+the moment the prompt shows up, and only walks to it once the model really sees one; a
+final prompt check covers the case where the model misses a drop that is there. Covered
+by tests for a late drop and for a round where nothing ever lands.
+---
+ src/task/BaseWWTask.py                | 40 +++++++++++++--------
+ src/task/FarmEchoTask.py              |  4 +--
+ tests/test_death_and_pickup_gating.py | 50 +++++++++++++++++++++++++++
+ 3 files changed, 77 insertions(+), 17 deletions(-)
+
+diff --git a/src/task/BaseWWTask.py b/src/task/BaseWWTask.py
+index 1b35355..976f580 100644
+--- a/src/task/BaseWWTask.py
++++ b/src/task/BaseWWTask.py
+@@ -712,22 +712,32 @@ class BaseWWTask(BaseTask):
+         if self.pick_echo():
+             logger.info('echo collected right away')
+             return True
+-        # Budget the sweep by what is actually on the ground: a long wander around an
+-        # empty arena wastes the round (measured: 25s of circling after the drop had
+-        # already been absorbed), but skipping it entirely loses a drop the YOLO model
+-        # failed to see (measured: one of three level-80 bosses went uncollected).
+-        # Give the drop a moment to appear before judging the ground: measured, the
+-        # first round was recovered by the prompt reader while the model saw nothing
+-        # yet, which means the drop lands after the kill rather than with it.
+-        self.sleep(2.5)
++        # The drop lands *after* the kill, not with it: measured, the objective was
++        # cleared at 23:15:12 while the echo only showed up on the ground at 23:15:29,
++        # and the earlier eight second window had already moved on - an echo was lost
++        # with the bot standing right next to it. So wait for it in place first, pressing
++        # F the moment a prompt appears, and only walk once something is really there.
++        landing_deadline = time.time() + min(seconds, 20.0)
+         detected = False
+-        try:
+-            detected = bool(self.find_echos()) or bool(self.find_echos())
+-        except Exception as error:  # noqa: BLE001 - detection must not block the loop
+-            logger.debug(f'echo detection failed: {error}')
+-        seconds = seconds if detected else min(seconds, 8.0)
+-        logger.info(f'pickup sweep budget {seconds:.0f}s '
+-                    f'({"echo detected on the ground" if detected else "nothing detected, quick verify"})')
++        while time.time() < landing_deadline:
++            if self.pick_echo():
++                logger.info('echo collected while waiting for the drop to land')
++                return True
++            try:
++                if self.find_echos():
++                    detected = True
++                    logger.info('an echo is on the ground, walking to it')
++                    break
++            except Exception as error:  # noqa: BLE001 - detection must not block pickup
++                logger.debug(f'echo detection failed: {error}')
++            self.sleep(0.5)
++        if not detected:
++            # One last read: the prompt can be there without the model seeing the drop.
++            if self.pick_echo():
++                logger.info('echo collected on the last check')
++                return True
++            logger.info(f'no echo landed within {min(seconds, 20.0):.0f}s, moving on')
++            return False
+         directions = ['w', 'a', 's', 'd']
+         duration = 0.8
+         index = 0
+diff --git a/src/task/FarmEchoTask.py b/src/task/FarmEchoTask.py
+index 42e0fcd..00f9025 100644
+--- a/src/task/FarmEchoTask.py
++++ b/src/task/FarmEchoTask.py
+@@ -195,8 +195,8 @@ class FarmEchoTask(WWOneTimeTask, BaseCombatTask):
+                     dropped = self.walk_find_echo()
+                     logger.info(f'farm echo walk_find_echo {dropped}')
+                 if not dropped and self._in_realm:
+-                    # Never leave a drop behind: sweep a bit longer before the flow
+-                    # moves on to the claim / retry step.
++                    # Never leave a drop behind: wait for it to land and pick it up
++                    # before the flow moves on to the claim / retry step.
+                     dropped = self.ensure_echo_collected()
+                 self.incr_drop(dropped)
+                 if not self.bypass_end_wait:
+diff --git a/tests/test_death_and_pickup_gating.py b/tests/test_death_and_pickup_gating.py
+index cce8c82..3e34968 100644
+--- a/tests/test_death_and_pickup_gating.py
++++ b/tests/test_death_and_pickup_gating.py
+@@ -88,6 +88,56 @@ class TestMainDpsLeftTheField(unittest.TestCase):
+ @unittest.skipIf(sys.platform == 'win32', 'macOS only sweep')
+ class TestPickupSweepGating(unittest.TestCase):
+ 
++    def test_collects_the_drop_that_lands_late(self):
++        """The drop lands after the kill: waiting in place must pick it up."""
++        method = load_method(BASE_WW, 'BaseWWTask', 'ensure_echo_collected')
++
++        class Task:
++            def __init__(self):
++                self.checks = 0
++
++            def pick_echo(self):
++                self.checks += 1
++                return self.checks > 3      # the echo lands after a few checks
++
++            def find_echos(self):
++                return []
++
++            def send_key(self, *args, **kwargs):
++                raise AssertionError('must not walk when the prompt is enough')
++
++            def sleep(self, seconds):
++                pass
++
++            def log_debug(self, *args, **kwargs):
++                pass
++
++        task = Task()
++        self.assertTrue(method(task, seconds=20.0))
++
++    def test_gives_up_when_no_drop_ever_lands(self):
++        method = load_method(BASE_WW, 'BaseWWTask', 'ensure_echo_collected')
++
++        class Task:
++            def pick_echo(self):
++                return False
++
++            def find_echos(self):
++                return []
++
++            def send_key(self, *args, **kwargs):
++                raise AssertionError('nothing to walk to')
++
++            send_key_down = send_key_up = send_key
++
++            def sleep(self, seconds):
++                pass
++
++            def log_debug(self, *args, **kwargs):
++                pass
++
++        self.assertFalse(method(Task(), seconds=3.0))
++
+     def test_nothing_on_the_ground_only_gets_a_short_verify(self):
+         """A quick check is fine, a long wander is not (it circled for 25s once)."""
+         method = load_method(BASE_WW, 'BaseWWTask', 'ensure_echo_collected')
+-- 
+2.56.1
+

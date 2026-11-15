@@ -1,0 +1,58 @@
+From 91c425ca8dc5e246871185a62d7fef70a8e4525f Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Sun, 4 Oct 2026 22:42:31 +0800
+Subject: [PATCH 33/48] fix(macos): back off and give up instead of restarting
+ a dead task in a loop
+
+Measured during the acceptance run: once the game window disappeared, the supervisor
+restarted the task every five seconds (10 pointless restarts in 30s), each one
+constructing a whole app. A run that lasts a minute resets the streak; five instant
+failures in a row stop the loop with the reason printed.
+---
+ scripts/macos_dry_run.py | 18 ++++++++++++++++--
+ 1 file changed, 16 insertions(+), 2 deletions(-)
+
+diff --git a/scripts/macos_dry_run.py b/scripts/macos_dry_run.py
+index 88bba1e..1fba80a 100644
+--- a/scripts/macos_dry_run.py
++++ b/scripts/macos_dry_run.py
+@@ -129,9 +129,11 @@ def main() -> int:
+         # monthly-card detour). Farming means running for hours, so the runner
+         # restarts it instead of giving up - that is what "farm repeatedly" needs.
+         attempts = 0
++        consecutive_failures = 0
+         deadline_local = time.time() + args.seconds
+         while time.time() < deadline_local:
+             attempts += 1
++            run_started = time.time()
+             try:
+                 # run_task builds its own headless OK instance; creating one here as
+                 # well would leave two apps fighting over the executor state.
+@@ -142,10 +144,22 @@ def main() -> int:
+                 result['error'] = f'{type(error).__name__}: {error}'
+             if time.time() >= deadline_local:
+                 return
+-            print(f'   任务第 {attempts} 次结束，{max(3.0, args.restart_delay):.0f} 秒后自动重开…')
++            duration = time.time() - run_started
++            # A run that got somewhere (a minute of work) resets the failure streak; a
++            # run that dies instantly (no game window, no capture) must not be retried
++            # in a tight loop - measured: 10 pointless restarts in 30 seconds once the
++            # game window was gone.
++            consecutive_failures = 0 if duration > 60 else consecutive_failures + 1
++            if consecutive_failures >= 5:
++                print(f'   连续 {consecutive_failures} 次任务立刻失败（游戏窗口可能已关闭），停止重试')
++                if result['error']:
++                    print(f'   原因: {result["error"]}')
++                return
++            delay = min(60.0, max(3.0, args.restart_delay) * consecutive_failures)
++            print(f'   任务第 {attempts} 次结束（运行 {duration:.0f}s），{delay:.0f} 秒后自动重开…')
+             if result['error']:
+                 print(f'   原因: {result["error"]}')
+-            time.sleep(max(3.0, args.restart_delay))
++            time.sleep(delay)
+ 
+     thread = threading.Thread(target=run, name='dry-run', daemon=True)
+     thread.start()
+-- 
+2.56.1
+

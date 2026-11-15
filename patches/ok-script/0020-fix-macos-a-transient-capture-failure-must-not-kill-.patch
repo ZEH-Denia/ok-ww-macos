@@ -1,0 +1,69 @@
+From 7d813f92a55326baf5b4a0f1768955cc15b794c1 Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Sun, 4 Oct 2026 21:07:51 +0800
+Subject: [PATCH 20/35] fix(macos): a transient capture failure must not kill
+ app start-up
+
+The interaction layer resolves its default click position through capture.width,
+which lazily captures a frame; the window server returns nil while the game loads
+or switches screens, and that CaptureException escaped from app construction. The
+visible symptom was exactly "started the task inside the instance and the character
+just stood there": the task never ran at all. Size lookup now degrades to the
+window's own frame size and the warning is logged instead.
+---
+ ok/device/interaction_methods/macos.py | 37 +++++++++++++++++---------
+ 1 file changed, 25 insertions(+), 12 deletions(-)
+
+diff --git a/ok/device/interaction_methods/macos.py b/ok/device/interaction_methods/macos.py
+index f2270ec..f6d3fd9 100644
+--- a/ok/device/interaction_methods/macos.py
++++ b/ok/device/interaction_methods/macos.py
+@@ -426,20 +426,33 @@ class MacForegroundInteraction(BaseInteraction):
+         # Coordinate-free combat actions are normal attacks and heavy attacks.
+         # They must land inside the tracked game window regardless of where the
+         # user's system cursor currently is (including on another monitor).
+-        width = (
+-            getattr(self.capture, "width", 0)
+-            or getattr(self.mac_window, "capture_width", 0)
+-            or getattr(self.mac_window, "width", 0)
+-            or 1
+-        )
+-        height = (
+-            getattr(self.capture, "height", 0)
+-            or getattr(self.mac_window, "capture_height", 0)
+-            or getattr(self.mac_window, "height", 0)
+-            or 1
+-        )
++        width = self._safe_size("width")
++        height = self._safe_size("height")
+         return self.capture.get_abs_cords(width / 2, height / 2)
+ 
++    def _safe_size(self, attr: str) -> int:
++        """Frame size without letting a transient capture failure kill the task.
++
++        ``capture.width`` lazily captures a frame, and the window server returns nil
++        while the game is loading or between screens. That exception used to escape
++        from start-up (the interaction layer is built with the app), so a task that
++        was started during a loading screen never ran at all and the character just
++        stood there.
++        """
++        for source in (self.capture, self.mac_window):
++            try:
++                value = getattr(source, attr, 0)
++            except Exception as error:  # noqa: BLE001 - fall back to the next source
++                logger.debug(f'reading {attr} from {type(source).__name__} failed: {error}')
++                continue
++            if value:
++                return int(value)
++        for fallback in (f'capture_{attr}', attr):
++            value = getattr(self.mac_window, fallback, 0)
++            if value:
++                return int(value)
++        return 1
++
+     def send_key(self, key, down_time=0.02):
+         name = self._key_name(key)
+         if self._run_key("press", name, down_time=down_time):
+-- 
+2.56.1
+

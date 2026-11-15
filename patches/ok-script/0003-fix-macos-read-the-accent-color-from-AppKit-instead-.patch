@@ -1,0 +1,73 @@
+From e51d153220e7dc02470c367a675fdf272d2ba2c6 Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Sun, 4 Oct 2026 18:04:52 +0800
+Subject: [PATCH 03/35] fix(macos): read the accent color from AppKit instead
+ of the WinRT palette
+
+MainWindow._sync_system_accent_color() imported ok.rotypes.Windows (ctypes.windll)
+on every platform, so the Qt main window never opened on macOS.
+---
+ ok/ui/qt/MainWindow.py | 34 +++++++++++++++++++++++++++++++++-
+ 1 file changed, 33 insertions(+), 1 deletion(-)
+
+diff --git a/ok/ui/qt/MainWindow.py b/ok/ui/qt/MainWindow.py
+index 2a01d7c..5e70fc3 100644
+--- a/ok/ui/qt/MainWindow.py
++++ b/ok/ui/qt/MainWindow.py
+@@ -1,4 +1,5 @@
+ import os
++import sys
+ import threading
+ 
+ import pyappify
+@@ -334,8 +335,16 @@ class MainWindow(FluentWindow):
+         return self._get_dwm_accent_color()
+ 
+     def get_system_primary_theme_color(self):
+-        """Return a qfluent source color matching the Windows primary fill."""
++        """Return a qfluent source color matching the system primary fill."""
+         dark = isDarkTheme()
++        if sys.platform == "darwin":
++            color = self.get_macos_primary_theme_color(dark)
++            if color is None:
++                return None
++            red, green, blue = qfluent_theme_source_color(
++                color.red(), color.green(), color.blue(), dark
++            )
++            return QColor(red, green, blue)
+         try:
+             from ok.rotypes.Windows.UI.ViewManagement import UIColorType, get_color_value
+ 
+@@ -352,6 +361,29 @@ class MainWindow(FluentWindow):
+         red, green, blue = qfluent_theme_source_color(red, green, blue, dark)
+         return QColor(red, green, blue)
+ 
++    @staticmethod
++    def get_macos_primary_theme_color(dark):
++        """Read the macOS accent color; the WinRT palette has no macOS equivalent."""
++        try:
++            from AppKit import NSColor
++
++            rgb = NSColor.controlAccentColor().colorUsingColorSpace_(NSColor.sRGBColorSpace())
++            if rgb is None:
++                return None
++            if dark:
++                # Keep primary buttons readable on dark backgrounds.
++                return QColor.fromRgbF(
++                    min(1.0, rgb.redComponent() * 0.8 + 0.1),
++                    min(1.0, rgb.greenComponent() * 0.8 + 0.1),
++                    min(1.0, rgb.blueComponent() * 0.8 + 0.1),
++                )
++            return QColor.fromRgbF(
++                rgb.redComponent(), rgb.greenComponent(), rgb.blueComponent()
++            )
++        except Exception:  # noqa: BLE001 - a missing accent color must not break startup
++            logger.info('macOS accent color unavailable, keeping the default theme color')
++            return None
++
+     def _sync_system_accent_color(self, refresh=False):
+         if qconfig.themeMode.value != Theme.AUTO:
+             configured_color = getattr(self, '_configured_theme_color', None)
+-- 
+2.56.1
+

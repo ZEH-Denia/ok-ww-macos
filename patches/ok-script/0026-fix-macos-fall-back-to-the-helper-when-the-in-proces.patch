@@ -1,0 +1,52 @@
+From eb2eca4be3fe98ef48720d87c2c2d03a5f07ea97 Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Sun, 4 Oct 2026 23:07:39 +0800
+Subject: [PATCH 26/35] fix(macos): fall back to the helper when the in-process
+ window list is all off-screen
+
+Measured on this machine: in-process Quartz reported every window of the game as
+onScreen False (the game keeps a dozen windows around, and it also reports the title
+bar strip and the content as separate windows) while the ScreenCaptureKit helper listed
+them as on screen. With no on-screen window is_foreground() can never be true, so the
+whole task sat idle next to a visible game and the tracker kept reporting the window as
+gone. The helper is now asked whenever the in-process listing has nothing on screen.
+---
+ ok/platform/macos/helper.py | 24 ++++++++++++++++++++++--
+ 1 file changed, 22 insertions(+), 2 deletions(-)
+
+diff --git a/ok/platform/macos/helper.py b/ok/platform/macos/helper.py
+index fee644e..a9c0bfd 100644
+--- a/ok/platform/macos/helper.py
++++ b/ok/platform/macos/helper.py
+@@ -249,6 +249,26 @@ class MacOSHelper:
+         return self.run_json("permissions", "--prompt" if prompt else "--no-prompt")
+ 
+     def list_windows(self, on_screen_only: bool = True) -> list[dict[str, Any]]:
+-        """Return macOS windows without opening a ScreenCaptureKit session."""
++        """Return macOS windows without opening a ScreenCaptureKit session.
++
++        In-process Quartz is tried first because it costs nothing, but on this machine it
++        reported *every* window of the game as ``onScreen: False`` while the helper (which
++        asks ScreenCaptureKit) listed them as on screen. With no on-screen window the
++        foreground check can never pass, and the task then refuses to act at all - the
++        symptom was a bot that sat still next to a perfectly visible game. So when the
++        in-process listing has nothing on screen, the helper is asked instead.
++        """
+         self.terminate_orphan_streams()
+-        return _quartz_window_records(on_screen_only)
++        records = _quartz_window_records(on_screen_only)
++        if any(record.get("onScreen") for record in records):
++            return records
++        try:
++            result = self.run("list", check=False)
++            parsed = json.loads(result.stdout or "[]")
++        except Exception as error:  # noqa: BLE001 - keep the in-process result
++            logger.debug(f'helper window list unavailable: {error}')
++            return records
++        if parsed and any(record.get("onScreen") for record in parsed):
++            logger.debug(f'in-process window list had nothing on screen, helper listed {len(parsed)}')
++            return parsed
++        return records
+-- 
+2.56.1
+

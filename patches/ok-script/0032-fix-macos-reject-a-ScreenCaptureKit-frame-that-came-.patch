@@ -1,0 +1,162 @@
+From 9c94fff2e70bb1d7806e3626005ca49da0f2d453 Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Wed, 7 Oct 2026 16:50:11 +0800
+Subject: [PATCH 32/35] fix(macos): reject a ScreenCaptureKit frame that came
+ from another window
+
+In a live run the fallback returned 3456x2168 for a window that is 864x591 points (1728x1182 pixels), i.e. it had resolved one of the other windows the game keeps around. The wrong image reached the recognisers, the canvas locked onto it, and every detection failed - the run looked like "no echo anywhere" while the task itself kept going.
+
+The caller knows the window's size, so it now passes it down and the fallback refuses a
+frame whose dimensions are off by more than 5%. Refusing makes the capture path treat it
+as a failed frame and re-select the window, which is the behaviour that already exists
+for a missing image. Covered by a test with a deliberately wrong-sized frame.
+---
+ ok/device/capture_methods/macos_cgwindow.py | 13 +++++++-
+ ok/platform/macos/cgwindow.py               | 21 +++++++++---
+ tests/test_macos_backend.py                 | 37 +++++++++++++++++++--
+ 3 files changed, 64 insertions(+), 7 deletions(-)
+
+diff --git a/ok/device/capture_methods/macos_cgwindow.py b/ok/device/capture_methods/macos_cgwindow.py
+index 5f832a0..f753cde 100644
+--- a/ok/device/capture_methods/macos_cgwindow.py
++++ b/ok/device/capture_methods/macos_cgwindow.py
+@@ -89,7 +89,18 @@ class CGWindowListCaptureMethod(MacCanvasMapping, BaseCaptureMethod):
+         self._last_capture_at = time.monotonic()
+ 
+         failed_id = self.mac_window.window_id
+-        native = capture_window_image(failed_id)
++        expected = None
++        try:
++            width = getattr(self.mac_window, 'width', 0) or 0
++            height = getattr(self.mac_window, 'height', 0) or 0
++            if width and height:
++                # Quartz hands back the window at the display's pixel density, which is
++                # what capture_scale records; the fallback must match it.
++                scale = float(getattr(self, 'capture_scale', 2.0) or 2.0)
++                expected = (int(round(width * scale)), int(round(height * scale)))
++        except Exception:  # noqa: BLE001 - a missing size only skips the check
++            expected = None
++        native = capture_window_image(failed_id, expect_size=expected)
+         if native is None:
+             self._capture_failures += 1
+             if self._capture_failures in (1, 30, 300):
+diff --git a/ok/platform/macos/cgwindow.py b/ok/platform/macos/cgwindow.py
+index f4c3063..55a4196 100644
+--- a/ok/platform/macos/cgwindow.py
++++ b/ok/platform/macos/cgwindow.py
+@@ -52,7 +52,7 @@ def _bitmap_color_space():
+     return _color_space
+ 
+ 
+-def _sck_fallback(window_id: int, helper=None):
++def _sck_fallback(window_id: int, helper=None, expect_size=None):
+     """One-shot ScreenCaptureKit capture, for windows Quartz cannot image.
+ 
+     Measured: a game window can report on screen and active through the window list
+@@ -79,6 +79,19 @@ def _sck_fallback(window_id: int, helper=None):
+     image = cv2.imread(str(path), cv2.IMREAD_COLOR)
+     if image is None:
+         return None
++    if expect_size:
++        expected_width, expected_height = expect_size
++        width, height = image.shape[1], image.shape[0]
++        # A wildly different size means ScreenCaptureKit resolved another window (the
++        # game keeps several around, measured: 3456x2168 instead of the window's
++        # 1728x1182). Feeding that to the recognisers silently breaks every detection,
++        # so it is rejected and the capture path re-selects the window instead.
++        if (abs(width - expected_width) > max(8, expected_width * 0.05)
++                or abs(height - expected_height) > max(8, expected_height * 0.05)):
++            logger.warning(f'ScreenCaptureKit returned {width}x{height} for window '
++                           f'{window_id}, expected about {expected_width}x{expected_height}: '
++                           f'ignoring the frame')
++            return None
+     logger.info(f'captured window {window_id} through ScreenCaptureKit ({image.shape[1]}x{image.shape[0]})')
+     return image
+ 
+@@ -89,13 +102,13 @@ _sck_preference_until = 0.0
+ SCK_PREFERENCE_SECONDS = 30.0
+ 
+ 
+-def capture_window_image(window_id: int | None = None, *, helper=None):
++def capture_window_image(window_id: int | None = None, *, helper=None, expect_size=None):
+     """Capture one window (or the whole screen) as a BGR numpy array."""
+     import Quartz
+ 
+     global _sck_preference_until
+     if window_id and time.monotonic() < _sck_preference_until:
+-        image = _sck_fallback(window_id, helper)
++        image = _sck_fallback(window_id, helper, expect_size)
+         if image is not None:
+             return image
+         _sck_preference_until = 0.0  # ScreenCaptureKit failed too: try Quartz again
+@@ -115,7 +128,7 @@ def capture_window_image(window_id: int | None = None, *, helper=None):
+     if image is None:
+         if not window_id:
+             return None
+-        image = _sck_fallback(window_id, helper)
++        image = _sck_fallback(window_id, helper, expect_size)
+         if image is not None:
+             _sck_preference_until = time.monotonic() + SCK_PREFERENCE_SECONDS
+         return image
+diff --git a/tests/test_macos_backend.py b/tests/test_macos_backend.py
+index 61d8f00..c880ce8 100644
+--- a/tests/test_macos_backend.py
++++ b/tests/test_macos_backend.py
+@@ -1398,7 +1398,7 @@ class TestScreenCaptureKitFallback(unittest.TestCase):
+ 
+         calls = []
+ 
+-        def fake_fallback(window_id, helper=None):
++        def fake_fallback(window_id, helper=None, expect_size=None):
+             calls.append(window_id)
+             return np.full((5, 5, 3), 7, dtype=np.uint8)
+ 
+@@ -1420,7 +1420,7 @@ class TestScreenCaptureKitFallback(unittest.TestCase):
+ 
+         fallback_calls = []
+ 
+-        def fake_fallback(window_id, helper=None):
++        def fake_fallback(window_id, helper=None, expect_size=None):
+             fallback_calls.append(window_id)
+             return np.full((4, 4, 3), 3, dtype=np.uint8)
+ 
+@@ -1443,3 +1443,36 @@ class TestScreenCaptureKitFallback(unittest.TestCase):
+         self.assertEqual(len(fallback_calls), 2, 'the working path must be reused')
+         self.assertEqual(len(quartz_calls), 1, 'Quartz must not be retried while the '
+                                                'preference is active')
++
++    def test_a_wrongly_sized_frame_is_rejected(self):
++        """A frame from another window must not reach the recognisers."""
++        import Quartz
++
++        original_fallback = self.module._sck_fallback
++        try:
++            self.module._sck_fallback = original_fallback
++            self.module._sck_preference_until = 0.0
++            self.module.Quartz = Quartz
++            # Size check happens inside the real fallback: give it a fake helper run.
++            import numpy as np
++            import tempfile
++            from pathlib import Path as _Path
++
++            import cv2
++
++            directory = _Path(tempfile.mkdtemp())
++            wrong = directory / 'wrong.png'
++            cv2.imwrite(str(wrong), np.zeros((100, 200, 3), dtype=np.uint8))
++
++            class FakeHelper:
++                def run(self, *arguments, check=False, timeout=10):
++                    class Result:
++                        stderr = ''
++                    # pretend the helper wrote the file where it was asked to
++                    cv2.imwrite(str(arguments[2]), np.zeros((100, 200, 3), dtype=np.uint8))
++                    return Result()
++
++            image = original_fallback(1234, FakeHelper(), expect_size=(864, 1182))
++        finally:
++            self.module._sck_fallback = original_fallback
++        self.assertIsNone(image, 'a 200x100 frame for an 864x1182 window must be rejected')
+-- 
+2.56.1
+

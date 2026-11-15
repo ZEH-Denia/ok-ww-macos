@@ -1,0 +1,385 @@
+From 1dc246cac8efcbda13918822fcd123eaa6259dd6 Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Sun, 4 Oct 2026 18:27:20 +0800
+Subject: [PATCH 05/48] fix(macos): robust launcher (absolute interpreter,
+ non-ASCII delegation) and clearer TCC guidance
+
+- launcher: the interpreter path stayed relative while the script cd'd into ok-ww,
+  so a double-click from the repository root failed with 'No such file or
+  directory'; it is now resolved to an absolute path
+- launcher: ok-ww refuses to run from a non-ASCII path, so the repository-root
+  launcher now syncs and delegates to the ASCII install directory instead of
+  failing silently
+- doctor: name the permission entries that may appear (terminal, helper, python),
+  tell the user to use the '+' button when the list is empty, and note that
+  --prompt-permissions is what registers the app in the list at all
+---
+ scripts/launch_okww.command | 106 +++++++++++++++++++--
+ scripts/macos_doctor.py     | 177 +++++++++++++++++++++++++++++++++++-
+ 2 files changed, 270 insertions(+), 13 deletions(-)
+
+diff --git a/scripts/launch_okww.command b/scripts/launch_okww.command
+index a72649f..2a751ef 100755
+--- a/scripts/launch_okww.command
++++ b/scripts/launch_okww.command
+@@ -1,12 +1,84 @@
+ #!/bin/bash
+ # 启动 OK-WW（macOS）
+-# 双击即可：先跑自检（权限 / 窗口 / 抓帧 / 输入），全绿后启动 GUI。
+-# 放在仓库根目录（与 ok-script/、ok-ww/ 同级），安装版与开发版都用这一个文件。
++#
++# 双击即可：先定位仓库根目录（含 ok-script/ 与 ok-ww/），跑自检，
++# 全绿后启动 GUI。放在仓库根目录或 ok-ww/scripts/ 下都能用。
++#
++# 特别注意：ok-ww 官方要求**纯英文无空格**的安装目录，否则 GUI 会拒绝启动。
++# 若本脚本位于含中文/空格的目录（例如开发目录），它会自动转去安装版
++# （默认 ~/Desktop/okww-mac），必要时先同步最新代码过去。
+ 
+ set -u
+-cd "$(dirname "$0")" || exit 1
+ 
+-if [ -f .okww-env ]; then
++SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
++
++find_repo_root() {
++  local dir="$1"
++  local i=0
++  while [ "$i" -lt 4 ]; do
++    if [ -d "$dir/ok-script" ] && [ -d "$dir/ok-ww" ]; then
++      echo "$dir"
++      return 0
++    fi
++    dir="$(dirname "$dir")"
++    i=$((i + 1))
++  done
++  return 1
++}
++
++ROOT="$(find_repo_root "$SCRIPT_DIR")" || {
++  echo "❌ 找不到仓库根目录（需要同时存在 ok-script/ 和 ok-ww/）"
++  echo "   本脚本位置：$SCRIPT_DIR"
++  read -n 1 -s -r -p "按任意键退出..."
++  exit 1
++}
++cd "$ROOT" || exit 1
++
++INSTALL_DIR="${OKWW_INSTALL_DIR:-$HOME/Desktop/okww-mac}"
++INSTALL_LAUNCHER="$INSTALL_DIR/启动 OKWW.command"
++
++is_ascii_path() {
++  # 非 ASCII 或空格都不可用
++  case "$1" in
++    *[!\ -~]*) return 1 ;;
++    *) return 0 ;;
++  esac
++}
++
++# ---------------------------------------------------------------- 目录检查
++if ! is_ascii_path "$ROOT"; then
++  echo "⚠️  当前目录含中文/空格：$ROOT"
++  echo "    OK-WW 要求英文目录，在中文目录下 GUI 会拒绝启动。"
++  echo
++  if [ -x "$INSTALL_LAUNCHER" ]; then
++    echo "    检测到安装版：$INSTALL_DIR"
++    read -r -p "    同步最新代码并从安装版启动？[Y/n] " answer
++    case "$answer" in
++      [nN]*) echo "    已取消。"; read -n 1 -s -r -p "按任意键退出..."; exit 0 ;;
++    esac
++    echo "    正在同步代码…"
++    if [ -f "./ok-ww/scripts/install_macos.sh" ]; then
++      bash ./ok-ww/scripts/install_macos.sh "$INSTALL_DIR" >/dev/null 2>&1 \
++        || echo "    （同步失败，继续用安装版现有代码）"
++    fi
++    exec "$INSTALL_LAUNCHER"
++  fi
++  echo "    还没有可用安装版。要先安装到 $INSTALL_DIR 吗？（约 1 分钟，会同步当前代码）"
++  read -r -p "    [Y/n] " answer
++  case "$answer" in
++    [nN]*) echo "    已取消。"; read -n 1 -s -r -p "按任意键退出..."; exit 0 ;;
++  esac
++  if [ -f "./ok-ww/scripts/install_macos.sh" ]; then
++    bash ./ok-ww/scripts/install_macos.sh "$INSTALL_DIR" || exit 1
++    exec "$INSTALL_LAUNCHER"
++  fi
++  echo "    ❌ 找不到 ok-ww/scripts/install_macos.sh"
++  read -n 1 -s -r -p "按任意键退出..."
++  exit 1
++fi
++
++# ---------------------------------------------------------------- 解释器
++if [ -f ./.okww-env ]; then
+   # 安装版把解释器路径记录在这里
+   # shellcheck disable=SC1091
+   . ./.okww-env
+@@ -22,17 +94,20 @@ if [ -z "$PY" ]; then
+   done
+ fi
+ 
+-if [ -z "$PY" ] || [ ! -x "$PY" ]; then
++if [ -n "$PY" ] && [ -x "$PY" ]; then
++  # 转绝对路径：脚本后面会 cd 到 ok-ww，相对路径会失效
++  PY="$(cd "$(dirname "$PY")" && pwd)/$(basename "$PY")"
++else
+   echo "❌ 找不到 Python 环境（.venv）。"
+-  echo "   请先执行： bash scripts/install_macos.sh  （或按 README 里的步骤建好 venv）"
++  echo "   请先执行： bash ok-ww/scripts/install_macos.sh"
+   read -n 1 -s -r -p "按任意键退出..."
+   exit 1
+ fi
+ 
+-export PYTHONPATH="$(pwd)/ok-script:$(pwd)/ok-ww"
+-export OK_MACOS_HELPER="${OK_MACOS_HELPER:-$(pwd)/ok-ww/cache/macos/ok-macos-helper}"
++export PYTHONPATH="$ROOT/ok-script:$ROOT/ok-ww"
++export OK_MACOS_HELPER="${OK_MACOS_HELPER:-$ROOT/ok-ww/cache/macos/ok-macos-helper}"
+ 
+-cd ok-ww || exit 1
++cd "$ROOT/ok-ww" || exit 1
+ 
+ echo "======================= 自检 ======================="
+ "$PY" scripts/macos_doctor.py
+@@ -40,6 +115,19 @@ status=$?
+ if [ "$status" -ne 0 ]; then
+   echo
+   echo "自检未通过：请先处理上面 ❌ 的项目，再重新双击本文件。"
++  echo "绝大多数情况是权限没给：授权后必须 Cmd+Q 完整退出终端再重新双击本文件。"
++  echo
++  read -r -p "要现在申请授权并打开系统设置面板吗？[Y/n] " answer
++  case "$answer" in
++    [nN]*) echo "跳过。也可以手动执行： ../.venv/bin/python scripts/macos_doctor.py --prompt-permissions --open-settings" ;;
++    *)
++      echo "正在向系统申请授权（会弹出系统对话框）…"
++      # --prompt-permissions 会触发系统授权对话框并把本终端登记进设置列表，
++      # 否则列表里可能根本没有这一项可勾选。
++      "$PY" scripts/macos_doctor.py --prompt-permissions --open-settings >/dev/null 2>&1
++      echo "请在系统设置里勾选本应用（屏幕录制 + 辅助功能两项），完成后：Cmd+Q 退出终端 → 重新双击本文件。"
++      ;;
++  esac
+   read -n 1 -s -r -p "按任意键退出..."
+   exit "$status"
+ fi
+diff --git a/scripts/macos_doctor.py b/scripts/macos_doctor.py
+index 927232b..4cbb1ee 100644
+--- a/scripts/macos_doctor.py
++++ b/scripts/macos_doctor.py
+@@ -58,6 +58,8 @@ def parse_args():
+     parser = argparse.ArgumentParser(description='OK-WW macOS pre-flight check')
+     parser.add_argument('--prompt-permissions', action='store_true',
+                         help='ask macOS for Screen Recording / Accessibility access')
++    parser.add_argument('--open-settings', action='store_true',
++                        help='open the System Settings panes for any missing permission')
+     parser.add_argument('--input', action='store_true',
+                         help='send test keyboard/mouse input to the game (needs the game in front)')
+     parser.add_argument('--snapshot', type=Path, help='write one window PNG to this path')
+@@ -84,6 +86,97 @@ def check_environment() -> None:
+     else:
+         record(WARN, f'Python {sys.version.split()[0]} 偏低', '建议 3.12+')
+ 
++    check_game_client(macos_config)
++
++
++GAME_SETTINGS = ('Library/Containers/{bundle_id}/Data/Library/Preferences/Client/MacNoEditor/'
++                 'GameUserSettings.ini')
++GAME_APP_DIRS = (Path('/Applications'), Path.home() / 'Applications')
++
++
++def check_game_client(macos_config: dict) -> None:
++    """Verify the installed game client, language and display mode (no permission needed)."""
++    print('\n== 游戏客户端 ==')
++    bundle_id = macos_config.get('bundle_id') or 'com.kurogame.mingchao'
++    app_path = Path(macos_config.get('app_path') or f'/Applications/鸣潮.app')
++    if not app_path.is_dir():
++        found = []
++        for directory in GAME_APP_DIRS:
++            if directory.is_dir():
++                found.extend(p.name for p in directory.glob('*鸣潮*.app'))
++        if found:
++            app_path = GAME_APP_DIRS[0] / found[0]
++        else:
++            record(FAIL, f'没找到游戏客户端: {app_path}',
++                   '确认《鸣潮》Mac 客户端已安装（App Store），或修改 config.py 的 macos.app_path')
++            return
++
++    installed_bundle = read_plist_bundle_id(app_path)
++    if installed_bundle and installed_bundle != bundle_id:
++        record(FAIL, f'客户端与配置不一致: 已安装 {installed_bundle}，配置 {bundle_id}',
++               '国服是 com.kurogame.mingchao，国际服/Steam 是 com.kurogame.wutheringwaves.global；'
++               '改 config.py 的 macos.bundle_id 以匹配你装的版本')
++        return
++    record(OK, f'客户端已安装: {app_path} ({installed_bundle or bundle_id})')
++
++    settings = Path.home() / GAME_SETTINGS.format(bundle_id=installed_bundle or bundle_id)
++    if not settings.is_file():
++        record(WARN, '还没找到游戏的显示设置文件（首次启动游戏后才会生成）',
++               '启动一次游戏再跑自检')
++        return
++    values = read_ini(settings)
++    culture = values.get('[Internationalization]', {}).get('Culture', '')
++    if culture.lower() in ('zh-hans', 'zh_cn', 'zh-cn'):
++        record(OK, f'游戏语言: {culture}（简中，模板与 OCR 依赖它）')
++    else:
++        record(FAIL, f'游戏语言: {culture or "未知"}',
++               '模板与 OCR 按简体中文制作，请在游戏内把语言改成简体中文')
++
++    width = values.get('[/Script/Engine.GameUserSettings]', {}).get('ResolutionSizeX')
++    height = values.get('[/Script/Engine.GameUserSettings]', {}).get('ResolutionSizeY')
++    mode = values.get('[/Script/Engine.GameUserSettings]', {}).get('FullscreenMode')
++    if width and height:
++        try:
++            ratio = float(width) / float(height)
++        except (TypeError, ValueError):
++            ratio = 0
++        mode_name = {'0': '独占全屏', '1': '无边框全屏', '2': '窗口化'}.get(str(mode), str(mode))
++        detail = f'游戏显示模式: {mode_name} {width}x{height}（宽高比 {ratio:.3f}）'
++        if abs(ratio - 16 / 9) < 0.02:
++            record(OK, f'{detail} → 已是 16:9，画布无需换算')
++        else:
++            record(WARN, f'{detail}',
++                   '不是 16:9。最省事：游戏内改成「窗口化 + 1600x900 或 1920x1080」；'
++                   '不改也行，程序会按 macos.canvas 自动裁切/补边（可用 tools/mac_calibration.py 标定）')
++
++
++def read_plist_bundle_id(app_path: Path) -> str:
++    import plistlib
++
++    plist = app_path / 'Contents' / 'Info.plist'
++    try:
++        with plist.open('rb') as handle:
++            return str(plistlib.load(handle).get('CFBundleIdentifier') or '')
++    except Exception:  # noqa: BLE001 - a missing plist must not break the doctor
++        return ''
++
++
++def read_ini(path: Path) -> dict:
++    sections: dict[str, dict] = {}
++    section = ''
++    try:
++        for line in path.read_text(encoding='utf-8', errors='ignore').splitlines():
++            line = line.strip()
++            if line.startswith('[') and line.endswith(']'):
++                section = line
++                sections.setdefault(section, {})
++            elif '=' in line and section:
++                key, value = line.split('=', 1)
++                sections[section][key.strip()] = value.strip()
++    except OSError:
++        pass
++    return sections
++
+ 
+ def helper_or_none():
+     try:
+@@ -111,23 +204,99 @@ def check_helper(helper) -> None:
+         record(OK, f'helper 就绪: {path}')
+ 
+ 
+-def check_permissions(helper, prompt: bool) -> dict:
++SETTINGS_LINKS = {
++    'screenRecording': 'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture',
++    'accessibility': 'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility',
++    'inputMonitoring': 'x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent',
++}
++
++
++def open_settings_panels(keys) -> None:
++    """Open the matching System Settings panes so granting is a click away."""
++    import subprocess
++
++    for key in keys:
++        link = SETTINGS_LINKS.get(key)
++        if not link:
++            continue
++        try:
++            subprocess.Popen(['open', link],
++                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
++        except Exception as error:  # noqa: BLE001
++            print(f'    （无法自动打开设置面板: {error}）')
++
++
++def running_terminal() -> str:
++    """Name the app that owns the TCC permission, so the instruction is exact."""
++    import os
++
++    program = os.environ.get('TERM_PROGRAM', '')
++    mapping = {
++        'Apple_Terminal': 'Terminal.app（终端）',
++        'iTerm.app': 'iTerm.app',
++        'vscode': 'Visual Studio Code',
++        'WarpTerminal': 'Warp',
++        'Hyper': 'Hyper',
++        'WezTerm': 'WezTerm',
++        'kitty': 'kitty',
++        'Alacritty': 'Alacritty',
++    }
++    if program in mapping:
++        return mapping[program]
++    return program or '你启动本程序的终端/应用'
++
++
++def tcc_entry_hint() -> str:
++    """List the names that may appear in the permission list for this launch."""
++    from ok.platform.macos.helper import MacOSHelper
++
++    names = [running_terminal()]
++    try:
++        names.append(str(MacOSHelper().executable.name))
++    except Exception:  # noqa: BLE001
++        pass
++    names.append('python / Python')
++    return '、'.join(dict.fromkeys(names))
++
++
++def check_permissions(helper, prompt: bool, open_settings: bool = False) -> dict:
+     print('\n== 隐私权限（TCC）==')
++    entries = tcc_entry_hint()
++    if not prompt:
++        # CGRequestScreenCaptureAccess()/AXIsProcessTrustedWithOptions is what makes
++        # the app show up in the System Settings list at all; without it the user
++        # often finds an empty list and cannot grant anything.
++        print('    提示：加 --prompt-permissions 可让系统弹出授权对话框并把本终端登记进列表')
+     try:
+         permissions = helper.permissions(prompt=prompt)
+     except Exception as error:  # noqa: BLE001
+         record(FAIL, f'权限查询失败: {error}')
+         return {}
++    missing = []
++    list_hint = (f'    列表里可能出现这些名字，**需要打勾的那一项**：{entries}\n'
++                 '    如果列表里根本看不到，用列表下方的「+」把应用加进去\n'
++                 '    授权后必须 Cmd+Q 完整退出终端再重新运行，权限不会热生效')
+     if permissions.get('screenRecording'):
+         record(OK, '屏幕与系统音频录制: 已授权')
+     else:
++        missing.append('screenRecording')
+         record(FAIL, '屏幕与系统音频录制: 未授权',
+-               '系统设置 → 隐私与安全性 → 屏幕与系统音频录制 → 勾选你要启动本程序的终端，然后完整退出并重启终端')
++               '系统设置 → 隐私与安全性 → 屏幕与系统音频录制 → 打开右侧开关并勾选本应用\n'
++               f'{list_hint}\n'
++               f'    也可直接打开该面板: open "{SETTINGS_LINKS["screenRecording"]}"')
+     if permissions.get('accessibility'):
+         record(OK, '辅助功能（合成键鼠）: 已授权')
+     else:
++        missing.append('accessibility')
+         record(FAIL, '辅助功能（合成键鼠）: 未授权',
+-               '系统设置 → 隐私与安全性 → 辅助功能 → 勾选终端，然后完整退出并重启终端')
++               '系统设置 → 隐私与安全性 → 辅助功能 → 勾选本应用\n'
++               f'{list_hint}\n'
++               f'    也可直接打开该面板: open "{SETTINGS_LINKS["accessibility"]}"')
++    if missing and prompt:
++        print('    已向系统申请授权：请在弹出的对话框里点「打开系统设置」并在列表里勾选本应用。')
++    if missing and open_settings:
++        print('    正在为你打开对应设置面板…（授权后务必 Cmd+Q 重启终端再重跑自检）')
++        open_settings_panels(missing)
+     return permissions
+ 
+ 
+@@ -393,7 +562,7 @@ def main() -> int:
+     if helper is None:
+         return print_summary()
+     check_helper(helper)
+-    permissions = check_permissions(helper, args.prompt_permissions)
++    permissions = check_permissions(helper, args.prompt_permissions, args.open_settings)
+     if permissions.get('screenRecording'):
+         window, _ = check_window(helper, macos_config)
+         if window and window.exists:
+-- 
+2.56.1
+

@@ -1,0 +1,52 @@
+From 8b07b7a8dbf73ce97da20b774ad9a958cb61ba0e Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Sun, 4 Oct 2026 20:17:10 +0800
+Subject: [PATCH 16/48] docs(macos): world boss route, combat template
+ calibration numbers and the OCR pickup entry
+
+---
+ ...77\347\224\250\350\257\264\346\230\216.md" | 28 +++++++++++++++++++
+ 1 file changed, 28 insertions(+)
+
+diff --git "a/docs/macos/\344\275\277\347\224\250\350\257\264\346\230\216.md" "b/docs/macos/\344\275\277\347\224\250\350\257\264\346\230\216.md"
+index b396679..c524bea 100644
+--- "a/docs/macos/\344\275\277\347\224\250\350\257\264\346\230\216.md"
++++ "b/docs/macos/\344\275\277\347\224\250\350\257\264\346\230\216.md"
+@@ -92,6 +92,34 @@ cd ~/Desktop/okww-mac/ok-ww
+ > 客户端上匹配度极低（实测 `f_break` 0.05、`pick_up_f_hcenter_vcenter` 0.06，
+ > 而门槛是 0.8），技能轮转与吸声骸因此变迟钝 —— 需要在真机画面上重新标定这批阈值。
+ 
++### 世界 boss 路线（不需要体力，推荐）
++
++无音区要 60 波片、战歌重奏有每周 3 次上限；**世界 boss 的声骸掉落不吃这些限制**，
++而且现在完全可以用 OCR 导航自动到达：
++
++```bash
++# 图鉴 → 讨伐强敌 → 直接挑战 → 开启挑战（OCR 认字点击，实测置信度 1.00）
++../.venv/bin/python scripts/macos_menu_click.py --key f2 --wait 2.5
++../.venv/bin/python scripts/macos_menu_click.py --text 讨伐强敌 --click --wait 2.5
++../.venv/bin/python scripts/macos_menu_click.py --text 直接挑战 --click --wait 3
++../.venv/bin/python scripts/macos_menu_click.py --text 开启挑战 --click --wait 15
++# 到位后开始打（会自动开怪、切人、打完吸声骸）
++../.venv/bin/python scripts/macos_dry_run.py --task FarmEchoTask --seconds 300
++```
++
++实测：这样能进到世界 boss 场地（如 `Lv.90 无铭探索者·失轨囚影`），任务自动接战。
++注意**队伍强度要求**：本机实测打了 90 秒把 boss 打到 ~35%，但队伍血线见底。
++
++### 战斗识别为什么比 Windows 差一点（已量化）
++
++同一帧上测 11 个战斗模板：**位置误差全部 ≤6px（几何正确）**，但**分数全部 <0.15**
++（调用方要 0.6~0.8）。这批模板（共鸣回路/韧性/技能图标）画的是另一套 UI 状态，
++属于上游模板与当前客户端版本的差异，**不能靠降阈值解决**（会误判）。
++影响是"战斗决策降级"而不是瘫痪：锁敌、切人、伤害都正常。
++
++而**交互提示（按 F 吸收）已经改用 OCR 兜底**（`find_pick_up_f`：先模板、失败读文字），
++并用真 OCR 引擎在真实帧上做了集成测试，所以吸声骸这一环不再依赖那批失效模板。
++
+ 
+ ---
+ 
+-- 
+2.56.1
+

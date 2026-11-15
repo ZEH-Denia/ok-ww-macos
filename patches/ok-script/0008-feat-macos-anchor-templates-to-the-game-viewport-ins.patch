@@ -1,0 +1,401 @@
+From e38dc70a5d8c9193d9be50bb9f55ecf38caa56e8 Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Sun, 4 Oct 2026 18:22:54 +0800
+Subject: [PATCH 08/35] feat(macos): anchor templates to the game viewport
+ inside the 16:9 canvas
+
+A padded canvas (16:10 window padded to 16:9) kept templates scaling by
+min(width, height) and anchoring to the padded frame, so a 16:10 client got
+templates that were ~13% too small and shifted by the pad width.
+
+- adjust_coordinates: scale with the viewport height (the game's UI scale rule;
+  identical to the old min() for the 16:9 and 21:9 windows upstream supports)
+- read_from_json/process_data: apply the viewport offset so features land inside
+  the padded canvas
+- FeatureSet: content rect + provider, reload on change, viewport() helper
+- capture: publish content_rect in canvas_transform; the app wires the provider
+- tests: viewport maths, pad offset, provider changes and failure tolerance
+---
+ ok/__init__.py                     |  25 ++++++
+ ok/device/capture_methods/macos.py |   7 ++
+ ok/feature/FeatureSet.py           |  80 ++++++++++++++----
+ tests/test_feature_canvas.py       | 126 +++++++++++++++++++++++++++++
+ 4 files changed, 223 insertions(+), 15 deletions(-)
+ create mode 100644 tests/test_feature_canvas.py
+
+diff --git a/ok/__init__.py b/ok/__init__.py
+index 3074b1b..0d0b0a8 100644
+--- a/ok/__init__.py
++++ b/ok/__init__.py
+@@ -196,6 +196,27 @@ def __getattr__(name):
+     return value
+ 
+ 
++def current_canvas_content_rect():
++    """Return the game viewport inside the captured frame, when it is padded.
++
++    Only the macOS ScreenCaptureKit backend pads (to present a 16:9 canvas for a
++    16:10 window), and it exposes the geometry through ``canvas_transform``.
++    """
++    manager = globals().get('og')
++    method = getattr(getattr(manager, 'device_manager', None), 'capture_method', None)
++    transform = getattr(method, 'canvas_transform', None)
++    if not transform:
++        return None
++    rect = transform.get('content_rect')
++    canvas = transform.get('canvas_size')
++    if not rect or not canvas or rect[2] <= 0 or rect[3] <= 0:
++        return None
++    if (rect[0], rect[1], rect[2], rect[3]) == (0, 0, canvas[0], canvas[1]):
++        # The frame already is the viewport: keep the plain code path.
++        return None
++    return rect
++
++
+ def _resolve(name):
+     if name in globals():
+         return globals()[name]
+@@ -1054,6 +1075,10 @@ class OK:
+                                           feature_processor=template_matching.get('feature_processor'),
+                                           hcenter_features=template_matching.get('hcenter_features'),
+                                           vcenter_features=template_matching.get('vcenter_features'))
++            # A capture backend may deliver a padded frame (the macOS 16:9 canvas).
++            # Telling the matcher where the game viewport sits keeps template
++            # scaling and edge anchoring correct instead of padding-blind.
++            self.feature_set.content_rect_provider = current_canvas_content_rect
+         ocr_target_height = 0
+         if ocr := self.config.get('ocr'):
+             isascii, path = install_path_isascii()
+diff --git a/ok/device/capture_methods/macos.py b/ok/device/capture_methods/macos.py
+index 99772e9..f126ae3 100644
+--- a/ok/device/capture_methods/macos.py
++++ b/ok/device/capture_methods/macos.py
+@@ -119,6 +119,7 @@ class MacScreenCaptureMethod(BaseCaptureMethod):
+             "offset_y": 0,
+             "raw_size": (0, 0),
+             "canvas_size": (0, 0),
++            "content_rect": (0, 0, 0, 0),
+         }
+         # Prefer the continuous stream so the configured FPS is real. Startup,
+         # interruption, and stale-frame guards below retain the system utility
+@@ -247,6 +248,7 @@ class MacScreenCaptureMethod(BaseCaptureMethod):
+                 "offset_y": 0,
+                 "raw_size": (raw_width, raw_height),
+                 "canvas_size": (raw_width, raw_height),
++                "content_rect": (0, 0, raw_width, raw_height),
+             }
+             return np.ascontiguousarray(frame)
+ 
+@@ -268,6 +270,7 @@ class MacScreenCaptureMethod(BaseCaptureMethod):
+             crop_x:raw_width - crop_right,
+             :,
+         ]
++        content_width, content_height = content.shape[1], content.shape[0]
+ 
+         offset_x = offset_y = 0
+         if decision == "pad_16_9":
+@@ -286,6 +289,9 @@ class MacScreenCaptureMethod(BaseCaptureMethod):
+             "offset_y": offset_y,
+             "raw_size": (raw_width, raw_height),
+             "canvas_size": (content.shape[1], content.shape[0]),
++            # Where the game viewport sits inside the delivered frame: feature
++            # templates scale with this rect and anchor to its edges.
++            "content_rect": (offset_x, offset_y, content_width, content_height),
+         }
+         return np.ascontiguousarray(content)
+ 
+@@ -355,6 +361,7 @@ class MacScreenCaptureMethod(BaseCaptureMethod):
+             "offset_y": 0,
+             "raw_size": (raw_width, raw_height),
+             "canvas_size": (raw_width, raw_height),
++            "content_rect": (0, 0, raw_width, raw_height),
+         }
+ 
+     @staticmethod
+diff --git a/ok/feature/FeatureSet.py b/ok/feature/FeatureSet.py
+index 58621c9..7709c8f 100644
+--- a/ok/feature/FeatureSet.py
++++ b/ok/feature/FeatureSet.py
+@@ -85,6 +85,13 @@ class FeatureSet:
+ 
+         self.width = 0
+         self.height = 0
++        # (x, y, width, height) of the game viewport inside the frame, or None when
++        # the frame is the viewport. The macOS capture layer pads a 16:10 window to
++        # a 16:9 canvas, and templates must anchor to the padded-out content.
++        self.content_rect = None
++        # Optional callable returning the current content rect; set by the app so
++        # the feature set learns about padding without importing device internals.
++        self.content_rect_provider = None
+         if default_threshold == 0:
+             default_threshold = 0.95
+         self.default_threshold = default_threshold
+@@ -100,18 +107,45 @@ class FeatureSet:
+         return len(self.feature_dict) == 0 and len(self.box_dict) == 0
+ 
+     def check_size(self, frame) -> bool:
++        content_rect = self._current_content_rect()
+         with self.lock:
+             height, width = frame.shape[:2]
+-            if (self.width != width or self.height != height) and height > 0 and width > 0:
++            changed = (self.width != width or self.height != height) and height > 0 and width > 0
++            if changed:
+                 logger.info(f"FeatureSet: Width and height changed from {self.width}x{self.height} to {width}x{height}")
+                 self.width = width
+                 self.height = height
++            if content_rect != self.content_rect:
++                logger.info(f"FeatureSet: content rect changed from {self.content_rect} to {content_rect}")
++                self.content_rect = content_rect
++                changed = True
++            if changed:
+                 self.feature_dict = {}
+                 self.box_dict = {}
+                 self._processed_images = set()
+                 self.load_success = os.path.exists(self.coco_json)
+         return self.load_success
+ 
++    def _current_content_rect(self):
++        provider = self.content_rect_provider
++        if provider is None:
++            return None
++        try:
++            rect = provider()
++        except Exception as error:  # noqa: BLE001 - never break matching on plumbing
++            logger.debug(f"content rect provider failed: {error}")
++            return None
++        if not rect:
++            return None
++        return tuple(int(value) for value in rect)
++
++    def viewport(self):
++        """Return (width, height, offset_x, offset_y) used for template scaling."""
++        if self.content_rect:
++            x, y, width, height = self.content_rect
++            return width, height, x, y
++        return self.width, self.height, 0, 0
++
+     def _merge_features(self, features, boxes, image_keys=None, namespace=None, overwrite=False):
+         if image_keys:
+             self._processed_images.update(image_keys)
+@@ -135,20 +169,24 @@ class FeatureSet:
+             self.feature_dict = {}
+             self.box_dict = {}
+             self._processed_images = set()
+-        features, boxes, compressed, self.load_success, image_keys = read_from_json(self.coco_json, self.width,
+-                                                                                   self.height,
+-                                                                                   self.hcenter_features,
+-                                                                                   self.vcenter_features,
+-                                                                                   target_category_name=target_feature,
+-                                                                                   processed_images=self._processed_images)
++        viewport_width, viewport_height, offset_x, offset_y = self.viewport()
++        offset = (offset_x, offset_y)
++        features, boxes, compressed, self.load_success, image_keys = read_from_json(
++            self.coco_json, viewport_width, viewport_height,
++            self.hcenter_features,
++            self.vcenter_features,
++            target_category_name=target_feature,
++            processed_images=self._processed_images,
++            offset=offset)
+         self._merge_features(features, boxes, image_keys)
+         # Also process ok_tasks/assets/coco_annotations.json if it exists, merge data
+         ok_tasks_coco = os.path.join('ok_tasks', 'assets', 'coco_annotations.json')
+         if os.path.exists(ok_tasks_coco) and os.path.abspath(ok_tasks_coco) != os.path.abspath(self.coco_json):
+             try:
+                 extra_features, extra_boxes, _, extra_success, extra_image_keys = read_from_json(
+-                    ok_tasks_coco, self.width, self.height, self.hcenter_features, self.vcenter_features,
+-                    target_category_name=target_feature, processed_images=self._processed_images)
++                    ok_tasks_coco, viewport_width, viewport_height, self.hcenter_features, self.vcenter_features,
++                    target_category_name=target_feature, processed_images=self._processed_images,
++                    offset=offset)
+                 if extra_success:
+                     self._merge_features(extra_features, extra_boxes, extra_image_keys)
+                     logger.info(f'Merged {len(extra_features)} features from {ok_tasks_coco}')
+@@ -167,9 +205,10 @@ class FeatureSet:
+                         elif target_feature:
+                             continue
+                         imp_features, imp_boxes, _, imp_success, imp_image_keys = read_from_json(
+-                            import_coco, self.width, self.height, self.hcenter_features, self.vcenter_features,
++                            import_coco, viewport_width, viewport_height, self.hcenter_features,
++                            self.vcenter_features,
+                             target_category_name=import_target, processed_images=self._processed_images,
+-                            image_key_prefix=entry)
++                            image_key_prefix=entry, offset=offset)
+                         if imp_success:
+                             self._merge_features(imp_features, imp_boxes, imp_image_keys, namespace=entry,
+                                                  overwrite=True)
+@@ -421,7 +460,8 @@ class FeatureSet:
+                                          screenshot=screenshot, limit=limit, target_height=target_height)
+ 
+ def read_from_json(coco_json, width=-1, height=-1, hcenter_features=None, vcenter_features=None, adjust=True,
+-                   target_category_name=None, processed_images=None, image_key_prefix=None):
++                   target_category_name=None, processed_images=None, image_key_prefix=None, offset=(0, 0)):
++    offset_x, offset_y = offset
+     feature_dict = {}
+     box_dict = {}
+     ok_compressed = None
+@@ -480,6 +520,10 @@ def read_from_json(coco_json, width=-1, height=-1, hcenter_features=None, vcente
+             if adjust and width > 0 and height > 0:
+                 x, y, w, h, scale = adjust_coordinates(x, y, w, h, width, height, image_width, image_height,
+                                                        hcenter=is_hcenter, vcenter=is_vcenter)
++                # `width`/`height` describe the game viewport inside the frame; the
++                # frame itself may carry padding (see FeatureSet.content_rect).
++                x += offset_x
++                y += offset_y
+ 
+                 w = max(1, w)
+                 h = max(1, h)
+@@ -516,10 +560,16 @@ def un_fk_label_studio_path(path):
+ 
+ def adjust_coordinates(x, y, w, h, screen_width, screen_height, image_width, image_height, hcenter=False,
+                        vcenter=False):
++    """Scale an annotated template from the source screenshot to the viewport.
++
++    The game's UI scale follows the viewport *height* (a 21:9 window shows the same
++    HUD size as a 16:9 one, with more world visible), while the width only decides
++    where an edge-anchored element sits. Deriving the scale from ``min(width,
++    height)`` therefore shrinks every template on windows that are narrower than
++    the reference, which is exactly the macOS 16:10 case.
++    """
+     if screen_width != -1 and screen_height != -1 and (screen_width != image_width or screen_height != image_height):
+-        scale_x = screen_width / image_width
+-        scale_y = screen_height / image_height
+-        scale = min(scale_x, scale_y)
++        scale = screen_height / image_height
+     else:
+         scale = 1
+ 
+diff --git a/tests/test_feature_canvas.py b/tests/test_feature_canvas.py
+new file mode 100644
+index 0000000..1e6a999
+--- /dev/null
++++ b/tests/test_feature_canvas.py
+@@ -0,0 +1,126 @@
++"""Template scaling and anchoring against a padded capture frame.
++
++The macOS backend delivers a 16:9 canvas for windows that are not 16:9 by padding
++the sides. Templates then have to scale with the *game viewport* (which is
++height-driven) and anchor to that viewport's edges, not to the padded frame.
++"""
++
++import json
++import tempfile
++import unittest
++from pathlib import Path
++
++import cv2
++import numpy as np
++
++from ok.feature.FeatureSet import FeatureSet, adjust_coordinates
++
++SOURCE_WIDTH, SOURCE_HEIGHT = 1920, 1080
++# A windowed 16:10 client on a 2x display, captured at point resolution: the game
++# viewport is 864x559 inside a 994x559 sixteen-by-nine canvas.
++VIEWPORT = (65, 0, 864, 559)
++
++
++def write_coco(path: Path, boxes) -> None:
++    """Write a minimal COCO file with generated source screenshots."""
++    images = []
++    annotations = []
++    categories = []
++    for index, (name, x, y, w, h) in enumerate(boxes):
++        image_name = f'images/{index}.png'
++        image_path = path.parent / image_name
++        image_path.parent.mkdir(parents=True, exist_ok=True)
++        screenshot = np.full((SOURCE_HEIGHT, SOURCE_WIDTH, 3), 30, dtype=np.uint8)
++        screenshot[y:y + h, x:x + w] = 200
++        cv2.imwrite(str(image_path), screenshot)
++        images.append({'id': index, 'file_name': image_name,
++                       'width': SOURCE_WIDTH, 'height': SOURCE_HEIGHT})
++        categories.append({'id': index, 'name': name})
++        annotations.append({'id': index, 'image_id': index, 'category_id': index,
++                            'bbox': [x, y, w, h]})
++    path.write_text(json.dumps({'images': images, 'annotations': annotations,
++                                'categories': categories}))
++
++
++def make_feature_set(directory: Path, boxes, content_rect=None) -> FeatureSet:
++    coco = directory / 'coco_annotations.json'
++    write_coco(coco, boxes)
++    feature_set = FeatureSet(False, str(coco), default_horizontal_variance=0.002,
++                             default_vertical_variance=0.002, default_threshold=0.8)
++    feature_set.check_size(np.zeros((559, 994, 3), dtype=np.uint8))
++    if content_rect is not None:
++        feature_set.content_rect = content_rect
++    return feature_set
++
++
++class TestPaddedCanvasViewport(unittest.TestCase):
++
++    def test_template_scales_with_viewport_height_not_width(self):
++        x, y, width, height, scale = adjust_coordinates(
++            100, 100, 120, 60, VIEWPORT[2], VIEWPORT[3], SOURCE_WIDTH, SOURCE_HEIGHT)
++        self.assertAlmostEqual(VIEWPORT[3] / SOURCE_HEIGHT, scale, places=6)
++        self.assertEqual(round(120 * scale), width)
++        self.assertEqual(round(60 * scale), height)
++
++    def test_edge_anchored_features_follow_the_viewport_edges(self):
++        x, _, _, _, _ = adjust_coordinates(
++            0, 0, 120, 60, VIEWPORT[2], VIEWPORT[3], SOURCE_WIDTH, SOURCE_HEIGHT)
++        self.assertEqual(0, x)
++        x, _, width, _, _ = adjust_coordinates(
++            SOURCE_WIDTH - 120, 0, 120, 60, VIEWPORT[2], VIEWPORT[3], SOURCE_WIDTH, SOURCE_HEIGHT)
++        self.assertEqual(VIEWPORT[2], x + width)
++
++    def test_centered_feature_sits_in_the_middle_of_the_viewport(self):
++        x, _, width, _, _ = adjust_coordinates(
++            SOURCE_WIDTH // 2 - 60, 0, 120, 60, VIEWPORT[2], VIEWPORT[3],
++            SOURCE_WIDTH, SOURCE_HEIGHT, hcenter=True)
++        self.assertAlmostEqual(VIEWPORT[2] / 2 - width / 2, x, delta=1)
++
++
++class TestContentRectOffset(unittest.TestCase):
++
++    def test_loaded_features_are_offset_into_the_padded_canvas(self):
++        with tempfile.TemporaryDirectory() as directory:
++            tmp = Path(directory)
++            plain = make_feature_set(tmp, [('left_feature', 0, 0, 120, 60)])
++            plain.ensure_feature('left_feature')
++            shifted = make_feature_set(tmp, [('left_feature', 0, 0, 120, 60)],
++                                       content_rect=VIEWPORT)
++            shifted.ensure_feature('left_feature')
++
++        self.assertEqual(0, plain.box_dict['left_feature'].x)
++        self.assertEqual(VIEWPORT[0], shifted.box_dict['left_feature'].x,
++                         'a padded canvas must shift templates by the pad width')
++        self.assertEqual(plain.box_dict['left_feature'].y, shifted.box_dict['left_feature'].y)
++        self.assertEqual(plain.box_dict['left_feature'].width, shifted.box_dict['left_feature'].width)
++
++    def test_check_size_reloads_when_the_content_rect_changes(self):
++        with tempfile.TemporaryDirectory() as directory:
++            tmp = Path(directory)
++            feature_set = make_feature_set(tmp, [('left_feature', 0, 0, 120, 60)])
++            frame = np.zeros((559, 994, 3), dtype=np.uint8)
++
++            feature_set.content_rect_provider = lambda: VIEWPORT
++            feature_set.check_size(frame)
++            self.assertEqual(VIEWPORT, feature_set.content_rect)
++            self.assertEqual((864, 559, 65, 0), feature_set.viewport())
++
++            feature_set.content_rect_provider = lambda: None
++            feature_set.check_size(frame)
++            self.assertIsNone(feature_set.content_rect)
++            self.assertEqual((994, 559, 0, 0), feature_set.viewport())
++
++    def test_provider_failure_is_tolerated(self):
++        def broken():
++            raise RuntimeError('boom')
++
++        with tempfile.TemporaryDirectory() as directory:
++            feature_set = make_feature_set(Path(directory), [('left_feature', 0, 0, 120, 60)])
++            feature_set.content_rect_provider = broken
++            feature_set.check_size(np.zeros((559, 994, 3), dtype=np.uint8))
++            self.assertIsNone(feature_set.content_rect)
++            self.assertEqual((994, 559, 0, 0), feature_set.viewport())
++
++
++if __name__ == '__main__':
++    unittest.main()
+-- 
+2.56.1
+

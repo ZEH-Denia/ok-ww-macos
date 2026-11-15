@@ -1,0 +1,36 @@
+From 531dd3dec1e10eb244de08989e2871864a3c1d27 Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Sun, 4 Oct 2026 19:21:55 +0800
+Subject: [PATCH 16/35] fix(macos): publish the captured frame size so clicks
+ land where they should
+
+The window converts frame pixels back to window points using the last frame size it
+was told about. The in-process backend never told it, so the value stayed at the
+point size: every computed click came out at half distance from the window origin
+and, on a 864x591 point window, most of them fell outside the screen entirely
+(measured: canvas (1754,335) -> global (2056,654), clamped to the display edge).
+
+Found by warping the real cursor to computed points and reading the position back;
+after the fix all three probe spots land inside the window with 0.5 px error.
+---
+ ok/device/capture_methods/macos_cgwindow.py | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/ok/device/capture_methods/macos_cgwindow.py b/ok/device/capture_methods/macos_cgwindow.py
+index 464ebf4..074d8af 100644
+--- a/ok/device/capture_methods/macos_cgwindow.py
++++ b/ok/device/capture_methods/macos_cgwindow.py
+@@ -104,6 +104,10 @@ class CGWindowListCaptureMethod(MacCanvasMapping, BaseCaptureMethod):
+             return self._latest_frame
+ 
+         self._capture_failures = 0
++        # The window must know the frame size it is being captured at, because clicks
++        # convert frame pixels back to window points with it: a stale (point sized)
++        # value silently puts every click at half distance from the window origin.
++        self.mac_window.update_frame_size(native.shape[1], native.shape[0])
+         frame = self._scale_native(native)
+         canvas = self._normalize_content_frame(frame)
+         if not self._logged_geometry:
+-- 
+2.56.1
+

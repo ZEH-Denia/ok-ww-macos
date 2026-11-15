@@ -1,0 +1,102 @@
+From 54ec9ac9f36b92b98de762bb538e3df4aa92ce24 Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Sun, 4 Oct 2026 23:37:35 +0800
+Subject: [PATCH 40/48] docs(macos): rewrite the usage guide around the
+ launcher menu and the real settings
+
+The guide still told the player to hand-pick Farm 4C Echo with Teleport to Boss = No and
+Walk pickup - the settings that fight the App Store client. It now documents the launcher
+menu, the GUI path (with the card showing the run's settings), the command line, the
+settings that actually work (weekly challenge, level 80, Yolo, main DPS only), how to
+stop a run, and the death recovery chain.
+---
+ ...77\347\224\250\350\257\264\346\230\216.md" | 69 +++++++++++++++----
+ 1 file changed, 54 insertions(+), 15 deletions(-)
+
+diff --git "a/docs/macos/\344\275\277\347\224\250\350\257\264\346\230\216.md" "b/docs/macos/\344\275\277\347\224\250\350\257\264\346\230\216.md"
+index c524bea..d38f07e 100644
+--- "a/docs/macos/\344\275\277\347\224\250\350\257\264\346\230\216.md"
++++ "b/docs/macos/\344\275\277\347\224\250\350\257\264\346\230\216.md"
+@@ -34,25 +34,64 @@ macOS 的自动化需要两个 TCC 权限，**授权后必须完整退出并重
+ 
+ ## 3. 每次使用
+ 
+-1. 启动《鸣潮》，**进入大世界**（不是登录界面）
+-2. 双击 `~/Desktop/okww-mac/启动 OKWW.command`
+-   - 它会先跑自检：权限 / helper / 窗口 / 抓帧 / 画布 / 输入 / 性能
+-   - 出现 ❌ 时按提示处理后再双击一次
+-3. 自检全绿后 GUI 自动打开，在任务列表里选 **🌀 Farm 4C Echo**，点 **Start**
+-   - 点 Start 后程序会自动把游戏切到前台（这是必须的，见 §6）
+-4. 想停下来：按 **F9**（暂停/继续），或把**鼠标甩到屏幕左上角**（急停）
+-   - 也可以在 GUI 里点 Pause（需要先把游戏切出去，切换后任务会自动切回来）
++### 方式 A：双击启动器（推荐）
+ 
+-### 刷声骸推荐参数（Farm 4C Echo）
++1. 启动《鸣潮》并**进入大世界**
++2. 双击 `~/Desktop/okww-mac/启动 OKWW.command`，它会先跑自检（权限 / helper / 窗口 / 抓帧 / 画布 / 输入 / 性能）
++3. 自检后出现菜单，直接回车或输入编号：
++
++```
++请选择要做什么（直接回车 = 打开 GUI）：
++  1) 打开 GUI（默认；在界面里点任务开始）
++  2) 刷 3 遍（约 2-3 分钟，前台运行）
++  3) 挂机 1 小时（前台运行）
++  4) 只跑自检，不开 GUI
++  5) 退出
++```
++
++- 选 **2 / 3** 会先把 `Repeat Farm Count` 设成对应值再开跑（跑完自动结束）
++- 也可以带参数跳过提问：`bash "启动 OKWW.command" 2`
++- **选 1（GUI）不要求游戏已经开着** —— 可以先开界面，再用顶栏的「启动游戏(F9)」把游戏拉起来
++- 选 2 / 3 前会检查游戏窗口；窗口不在（没开 / 被最小化 / 挪到别的桌面空间）时会直接提示并停下
++
++### 方式 B：GUI 里点
++
++左侧 **任务** → 「副本/大世界刷4C声骸」→ **开始**。卡片上会直接写出这次会怎么跑，例如：
++
++```
++进副本或传送到 Boss 后点开始 ｜ 战歌重奏 · 第1个 · 推荐等级80 · 智能拾取 · 只打主输出 · 刷3遍
++```
++
++点卡片右侧的箭头可以展开改参数。
++
++### 方式 C：命令行挂机（最稳，日志最全）
++
++```bash
++cd ~/Desktop/okww-mac/ok-ww
++../.venv/bin/python scripts/macos_dry_run.py --task FarmEchoTask --seconds 1800
++```
++
++### 停下来
++
++按 **F9**（暂停/继续），或把**鼠标甩到屏幕左上角**（急停）；命令行运行也可以直接 Ctrl+C。
++⚠️ 运行期间**游戏窗口必须保持前台**（macOS 只能向前台窗口发按键），切出去任务会自动暂停并尝试把游戏切回来。
++
++### 刷声骸推荐参数（Farm 4C Echo，2026-10-04 实测可用）
+ 
+ | 参数 | 建议值 | 说明 |
+ |---|---|---|
+-| Teleport to Boss | **`No`**（先手动站在 boss/副本里） | 见下面的「开打前必须满足的条件」 |
+-| Boss Level | 80 | 公认掉落声骸的最低档 |
+-| Echo Pickup Method | `Walk` → 不行换 `Run in Circle` → 再不行 `Yolo` | Yolo 需要 `assets/echo_model/echo.onnx`（见故障排查 6） |
+-| Switch to Healer before and after Combat | True | 减少死亡导致的流程中断 |
+-| Use Liberation | True | 提速 |
+-| Repeat Farm Count | 先设 10 | 小步验证，稳定后再调到 10000 |
++| Teleport to Boss | `Weekly Challenge` | 战歌重奏，可自选推荐等级；打完自动重进 |
++| Which Weekly Boss to Teleport | `1` | 列表第 1 个（最新） |
++| Boss Level | `80` | 必掉声骸的最低档 |
++| Boss | `Other` | 不要选具体的 boss 脚本（会额外传送，反而中断） |
++| Echo Pickup Method | `Yolo` | 只朝检测到的声骸走，不盲绕圈 |
++| Do Not Switch Characters | `True` | 固定主输出（绯雪）打，不轮换 |
++| Switch to Healer before and after Combat | `False` | 与上一条配套 |
++| Repeat Farm Count | `10000` | 反复刷；验证时先用 3 |
++
++### 死亡处理（已实现）
++
++主输出阵亡（或全队阵亡）时：关弹窗 → **退本** → 回到大世界站在信标旁**等回满血**（OCR 读血量）→ **重新进本** → **切回主输出** → 继续刷。日志关键字：`main dps is gone` / `healing at the beacon` / `re-entered the challenge`。
+ 
+ ### ⚠️ 开打前必须满足的条件（2026-10-04 真机实测结论）
+ 
+-- 
+2.56.1
+

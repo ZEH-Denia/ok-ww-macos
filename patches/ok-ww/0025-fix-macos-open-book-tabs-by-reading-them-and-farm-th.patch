@@ -1,0 +1,66 @@
+From fdc20277a7830352151cfa45f5b4b4bfcb276349 Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Sun, 4 Oct 2026 21:52:41 +0800
+Subject: [PATCH 25/48] fix(macos): open book tabs by reading them, and farm
+ the level 80 weekly boss
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Verified live end to end on the weekly challenge:
+
+  boss_string is [Lv.80天演心·衍律化形_0.92]     <- the level 80 tier the user wants
+  farm echo walk_circle_find_echo True
+  echo collected: count=1 per_hour=36            <- echo absorbed
+  left_click claim_cancel_button_hcenter_vcenter <- claim popup handled
+  start wait in combat -> boss_string Lv.80 ...  <- next round, unattended
+
+The tab click was the last blocker: upstream clicks a hardcoded y (0.61) that this
+client's book does not use (战歌重奏 sits at 0.578), so the wrong page opened and every
+later button lookup found nothing. Tabs are now clicked by their label with the
+constant as a fallback.
+---
+ src/task/BaseWWTask.py | 25 +++++++++++++++++++++++++
+ 1 file changed, 25 insertions(+)
+
+diff --git a/src/task/BaseWWTask.py b/src/task/BaseWWTask.py
+index 44a680f..a6ff0b1 100644
+--- a/src/task/BaseWWTask.py
++++ b/src/task/BaseWWTask.py
+@@ -1106,8 +1106,33 @@ class BaseWWTask(BaseTask):
+         self.send_key_up('alt')
+         self.sleep(0.5)
+ 
++    # Book tabs by label, so the page can be opened by reading it instead of relying
++    # on the hardcoded y that upstream calibrated for a different window layout
++    # (measured: 战歌重奏 sits at y 0.578 here while upstream clicks 0.61, which lands
++    # between rows and silently opens the wrong page).
++    BOOK_TAB_LABELS = {
++        'ningsu': '凝素领域',
++        'moni': '模拟领域',
++        'qiangdi': '讨伐强敌',
++        'wuyin': '无音清剿',
++        'zhange': '战歌重奏',
++        'canxiang': '残象聚落',
++        'mengyan': '梦魇夜除',
++    }
++
+     def open_boss_book(self, name, after_sleep=2):
+         self.log_info(f'open_boss_book {name}')
++        # Read the tab label first: the rows of this client's book are not where the
++        # upstream constants expect them, and a wrong row means the later button
++        # lookups find nothing at all.
++        label = self.BOOK_TAB_LABELS.get(name)
++        if label:
++            found = self.ocr_buttons(name, labels_override=[label])
++            if found:
++                self.log_info(f'open_boss_book {name}: clicked «{label}» by text')
++                self.click_box(found[0], after_sleep=after_sleep)
++                return
++            self.log_info(f'open_boss_book {name}: «{label}» not found, using the constant')
+         x = 0.24
+         self.sleep(0.4)
+         if name == 'ningsu':
+-- 
+2.56.1
+

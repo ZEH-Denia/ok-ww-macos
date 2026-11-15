@@ -1,0 +1,95 @@
+From 3dd9bba843af40761cd27201865cfad9db6f0679 Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Sun, 4 Oct 2026 18:48:00 +0800
+Subject: [PATCH 07/48] fix(macos): doctor captures with the configured backend
+ and activates the game
+
+- uses the same backend selection as the app (CGWindowList first) so the report
+  reflects what a task will actually see
+- activates the game before capturing (an off-screen window has no image)
+- writes the snapshot from a post-priming frame instead of the first frames
+---
+ scripts/macos_doctor.py | 49 ++++++++++++++++++++++++++++++++++-------
+ 1 file changed, 41 insertions(+), 8 deletions(-)
+
+diff --git a/scripts/macos_doctor.py b/scripts/macos_doctor.py
+index 4cbb1ee..ad47d6d 100644
+--- a/scripts/macos_doctor.py
++++ b/scripts/macos_doctor.py
+@@ -336,6 +336,14 @@ def check_window(helper, macos_config: dict):
+     print(f'    位置/尺寸  : ({window.x:.0f}, {window.y:.0f})  {window.width}x{window.height} point '
+           f'({ratio:.4f} 宽高比)')
+     print(f'    是否前台   : {window.visible and window.pos_valid}')
++    if not window.is_foreground():
++        # Both input and the in-process capture need the window on screen; the
++        # app activates it at task start, so do the same here.
++        if window.bring_to_front():
++            record(OK, '已把游戏切回前台（抓帧与输入都需要它在前台）')
++        else:
++            record(WARN, '游戏不在前台，且激活失败',
++                   '点击一下游戏窗口再重跑；窗口不在屏幕上时抓帧会失败')
+     if abs(ratio - 16 / 9) < 0.01:
+         record(OK, f'窗口宽高比 {ratio:.3f} 已是 16:9')
+     else:
+@@ -344,18 +352,31 @@ def check_window(helper, macos_config: dict):
+     return window, window
+ 
+ 
+-def check_capture(window, macos_config: dict, seconds: float, snapshot: Path | None) -> None:
+-    print('\n== 抓帧（ScreenCaptureKit）==')
+-    from ok.device.capture_methods.macos import MacScreenCaptureMethod
+-
+-    exit_event = threading.Event()
+-    capture = MacScreenCaptureMethod(
++def build_capture(window, macos_config: dict):
++    """Build the capture backend the app would use, in configured order."""
++    configured = macos_config.get('capture_method', [])
++    methods = configured if isinstance(configured, list) else [configured]
++    backend = next((name for name in methods if name in ('CGWindowList', 'ScreenCaptureKit')),
++                   'CGWindowList')
++    if backend == 'CGWindowList':
++        from ok.device.capture_methods.macos_cgwindow import CGWindowListCaptureMethod
++        capture_class = CGWindowListCaptureMethod
++    else:
++        from ok.device.capture_methods.macos import MacScreenCaptureMethod
++        capture_class = MacScreenCaptureMethod
++    capture = capture_class(
+         window,
+-        exit_event,
++        threading.Event(),
+         fps=int(macos_config.get('fps', 30)),
+-        capture_scale=float(macos_config.get('capture_scale', 1.0) or 0.0),
++        capture_scale=float(macos_config.get('capture_scale', 2.0) or 0.0),
+         canvas_mode=macos_config.get('canvas', 'auto'),
+     )
++    return backend, capture
++
++
++def check_capture(window, macos_config: dict, seconds: float, snapshot: Path | None) -> None:
++    backend, capture = build_capture(window, macos_config)
++    print(f'\n== 抓帧（{backend}）==')
+     try:
+         started = time.time()
+         frame = None
+@@ -409,6 +430,18 @@ def check_capture(window, macos_config: dict, seconds: float, snapshot: Path | N
+             output.parent.mkdir(parents=True, exist_ok=True)
+             import cv2
+ 
++            # Take a fresh frame: the first ones arrive while the canvas decision is
++            # still priming and may therefore still carry the window title bar.
++            for _ in range(4):
++                latest = capture.do_get_frame()
++                if latest is not None:
++                    frame = latest
++                time.sleep(0.05)
++            transform = capture.canvas_transform
++            canvas_width, canvas_height = transform['canvas_size']
++            print(f'    截图用帧   : {frame.shape[1]}x{frame.shape[0]} px '
++                  f'(mode={transform["mode"]} canvas={canvas_width}x{canvas_height} '
++                  f'content_rect={transform["content_rect"]})')
+             cv2.imwrite(str(output), frame)
+             record(OK, f'已写出截图: {output}')
+     finally:
+-- 
+2.56.1
+

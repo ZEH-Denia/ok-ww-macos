@@ -1,0 +1,86 @@
+From d0228588046aa2b69f2d0a9f1e2df701d673632d Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Sun, 4 Oct 2026 22:15:02 +0800
+Subject: [PATCH 29/48] feat(macos): heal up and come back when the farming DPS
+ dies
+
+Answering "what if Hiyuki dies": upstream's recovery is triggered instead of playing
+the supports. ok-ww reads the party through the portrait labels and a dead character's
+slot stops resolving, so "no main DPS among the alive slots" is a usable signal; with
+the main-DPS-only mode on, that now raises the death exception, which closes the popup
+(by label on macOS, since the button templates miss this client), heals at a waypoint
+and returns to the boss.
+
+If the whole team dies the same path runs, because ok-ww already treats a lost
+character as a dead one.
+---
+ src/combat/CombatCheck.py  |  7 +++++++
+ src/task/BaseCombatTask.py | 22 ++++++++++++++++++++++
+ 2 files changed, 29 insertions(+)
+
+diff --git a/src/combat/CombatCheck.py b/src/combat/CombatCheck.py
+index f324691..09e3e32 100644
+--- a/src/combat/CombatCheck.py
++++ b/src/combat/CombatCheck.py
+@@ -139,6 +139,13 @@ class CombatCheck(BaseWWTask):
+     def do_check_in_combat(self, target):
+         if self.in_liberation:
+             return True
++        if self.keep_current_char_only() and self.main_dps_dead():
++            # Farming with the main DPS only: once it is gone there is nothing left to
++            # fight with, so hand over to the revive/heal recovery instead of playing
++            # the supports (or standing still). Upstream's CharDeadException path then
++            # closes the popup, heals at a waypoint and comes back.
++            from src.task.BaseCombatTask import CharDeadException
++            raise CharDeadException('main dps is gone, going to heal')
+         if self._in_combat:
+             if self.scene.in_combat() is not None:
+                 return self.scene.in_combat()
+diff --git a/src/task/BaseCombatTask.py b/src/task/BaseCombatTask.py
+index 104e3a4..dc2f028 100644
+--- a/src/task/BaseCombatTask.py
++++ b/src/task/BaseCombatTask.py
+@@ -1,4 +1,5 @@
+ import re
++import sys
+ import time
+ from decimal import Decimal, ROUND_UP, ROUND_DOWN
+ 
+@@ -216,6 +217,15 @@ class BaseCombatTask(CombatCheck):
+                                    click_after_delay=0.2,
+                                    threshold=0.7):
+             return True
++        if sys.platform == 'darwin':
++            # Same story as the other buttons: the templates do not match this client,
++            # so read the popup instead (单人挑战/确认/复活 ...).
++            for label in ('单人挑战', '确认', '取消', '确定', '复活'):
++                found = self.ocr_buttons('close_revive_popup', labels_override=[label])
++                if found:
++                    logger.info(f'closed the death popup by clicking «{label}»')
++                    self.click_box(found[0], after_sleep=1.5)
++                    return True
+         btn_dialog_close = self.find_one('btn_dialog_close', threshold=0.8)
+         if btn_dialog_close:
+             self.click(btn_dialog_close, move_back=True)
+@@ -778,6 +788,18 @@ class BaseCombatTask(CombatCheck):
+             if current_char and not current_char.is_healer and has_healer:
+                 current_char.switch_other_char(allow_auto_combat=True)
+ 
++    def main_dps_dead(self):
++        """True when the farming character is no longer among the alive team slots.
++
++        ok-ww reads the party through the portrait labels, and a dead character's slot
++        stops resolving (self.chars[i] becomes None), so "no main DPS left" is a usable
++        death signal for the character we are told to farm with.
++        """
++        chars = [char for char in (getattr(self, 'chars', None) or []) if char is not None]
++        if not chars:
++            return False  # nothing known yet, never act on an empty read
++        return not any(getattr(char, 'is_main_dps', False) for char in chars)
++
+     def keep_current_char_only(self):
+         """True when the player wants to farm with the current character only."""
+         config_task = self
+-- 
+2.56.1
+

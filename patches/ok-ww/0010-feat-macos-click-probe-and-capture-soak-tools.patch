@@ -1,0 +1,458 @@
+From 4799ec66b2901823bbd726dbf6dc4918af014e01 Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Sun, 4 Oct 2026 19:21:55 +0800
+Subject: [PATCH 10/48] feat(macos): click-probe and capture-soak tools
+
+click_probe prints the whole canvas -> frame -> window point -> global point chain
+for matched HUD features, can send one real click (--click) and validates the chain
+by warping the cursor to computed points and reading them back (--verify-cursor).
+capture_soak runs the real backend for N minutes and reports FPS, memory and
+capture failures, which is how the leak (7.9 MB/frame) was found.
+---
+ scripts/macos_capture_soak.py | 110 +++++++++++++++++++
+ scripts/macos_click_probe.py  | 195 ++++++++++++++++++++++++++++++++++
+ scripts/macos_doctor.py       |  93 ++++++++++++----
+ 3 files changed, 377 insertions(+), 21 deletions(-)
+ create mode 100644 scripts/macos_capture_soak.py
+ create mode 100644 scripts/macos_click_probe.py
+
+diff --git a/scripts/macos_capture_soak.py b/scripts/macos_capture_soak.py
+new file mode 100644
+index 0000000..572a44d
+--- /dev/null
++++ b/scripts/macos_capture_soak.py
+@@ -0,0 +1,110 @@
++#!/usr/bin/env python3
++"""Soak the macOS capture path and report stability numbers.
++
++Runs the real backend against the live game for a fixed period and samples FPS,
++process memory, capture failures and canvas geometry, so long unattended runs can
++be judged on evidence instead of hope. It touches no input, so it works before the
++Accessibility permission is granted.
++
++    ../.venv/bin/python scripts/macos_capture_soak.py --minutes 10
++"""
++
++from __future__ import annotations
++
++import argparse
++import os
++import statistics
++import sys
++import time
++from pathlib import Path
++
++APP_DIR = Path(__file__).resolve().parents[1]
++REPO_ROOT = APP_DIR.parent
++for candidate in (REPO_ROOT / 'ok-script', APP_DIR):
++    if str(candidate) not in sys.path:
++        sys.path.insert(0, str(candidate))
++os.chdir(APP_DIR)
++
++import config as okww_config  # noqa: E402
++
++
++def parse_args():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument('--minutes', type=float, default=10.0)
++    parser.add_argument('--sample-seconds', type=float, default=10.0)
++    return parser.parse_args()
++
++
++def rss_mb() -> float:
++    try:
++        import psutil
++
++        return psutil.Process(os.getpid()).memory_info().rss / 1024 / 1024
++    except Exception:  # noqa: BLE001
++        return float('nan')
++
++
++def main() -> int:
++    args = parse_args()
++    deadline = time.time() + args.minutes * 60
++
++    from ok.device.DeviceManager import DeviceManager
++    from ok.util.handler import ExitEvent
++
++    exit_event = ExitEvent()
++    manager = DeviceManager(okww_config.config, exit_event=exit_event)
++    manager.do_refresh(True)
++    manager.do_start(notify=False)
++    backend = type(manager.capture_method).__name__
++    window = manager.hwnd_window
++    print(f'抓帧长跑: 后端 {backend}, 窗口 {window.window_id} {window.width}x{window.height} point, '
++          f'{args.minutes:.1f} 分钟')
++
++    samples: list[tuple[float, float, float, float]] = []   # fps, rss, failures, elapsed
++    started = time.time()
++    while time.time() < deadline:
++        sample_started = time.time()
++        frames = 0
++        failures = getattr(manager.capture_method, '_capture_failures', 0)
++        while time.time() - sample_started < args.sample_seconds and time.time() < deadline:
++            if manager.capture_method.do_get_frame() is not None:
++                frames += 1
++        elapsed = time.time() - sample_started
++        fps = frames / elapsed if elapsed else 0
++        transform = manager.capture_method.canvas_transform
++        samples.append((fps, rss_mb(), failures, time.time() - started))
++        print(f'  t={time.time() - started:6.0f}s  {fps:5.1f} FPS  RSS {rss_mb():7.1f} MB  '
++              f'画布 {transform["canvas_size"][0]}x{transform["canvas_size"][1]} '
++              f'({transform["mode"]})  抓帧失败累计 {failures}')
++
++    manager.close()
++    window.stop()
++    exit_event.set()
++
++    if not samples:
++        print('没有采样')
++        return 1
++    fps_values = [sample[0] for sample in samples]
++    rss_values = [sample[1] for sample in samples]
++    print('\n' + '=' * 62)
++    print(f'长跑小结（{args.minutes:.1f} 分钟, {len(samples)} 次采样）')
++    print('=' * 62)
++    print(f'  FPS     : 平均 {statistics.mean(fps_values):.1f}  中位 {statistics.median(fps_values):.1f}  '
++          f'最低 {min(fps_values):.1f}  最高 {max(fps_values):.1f}')
++    print(f'  内存    : 起 {rss_values[0]:.1f} MB → 终 {rss_values[-1]:.1f} MB  '
++          f'增长 {rss_values[-1] - rss_values[0]:+.1f} MB')
++    print(f'  抓帧失败: {samples[-1][2]:.0f} 次')
++    growth = rss_values[-1] - rss_values[0]
++    if growth > 200:
++        print('  ⚠️  内存增长偏大，长跑可能不稳定')
++    else:
++        print('  ✅ 内存稳定')
++    if statistics.mean(fps_values) < 15:
++        print('  ⚠️  平均帧率低于 15，战斗识别可能不够用')
++    else:
++        print('  ✅ 帧率可用')
++    return 0
++
++
++if __name__ == '__main__':
++    raise SystemExit(main())
+diff --git a/scripts/macos_click_probe.py b/scripts/macos_click_probe.py
+new file mode 100644
+index 0000000..e3e84d6
+--- /dev/null
++++ b/scripts/macos_click_probe.py
+@@ -0,0 +1,195 @@
++#!/usr/bin/env python3
++"""Verify the click pipeline on the live client, without sending any input.
++
++A click goes canvas pixel → captured frame pixel → window point → global point, and
++every hop can be wrong in a way that only shows up as "the bot clicks the wrong
++thing". This tool runs the real capture backend, finds a HUD element that ok-ww
++itself matches above its threshold, and prints the whole chain so the numbers can
++be checked against the window geometry. With --click it also sends one real click
++and reports whether the scene changed.
++
++    ../.venv/bin/python scripts/macos_click_probe.py
++    ../.venv/bin/python scripts/macos_click_probe.py --click        # needs Accessibility
++"""
++
++from __future__ import annotations
++
++import argparse
++import os
++import sys
++import time
++from pathlib import Path
++
++APP_DIR = Path(__file__).resolve().parents[1]
++REPO_ROOT = APP_DIR.parent
++for candidate in (REPO_ROOT / 'ok-script', APP_DIR):
++    if str(candidate) not in sys.path:
++        sys.path.insert(0, str(candidate))
++os.chdir(APP_DIR)
++
++import config as okww_config  # noqa: E402
++
++PROBES = (
++    # feature name, threshold used by the task layer
++    ('world_earth_icon', 0.55),
++    ('illusive_realm_exit', 0.7),
++    ('char_2_text', 0.8),
++)
++
++
++def parse_args():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument('--click', action='store_true', help='send one real click on the matched box')
++    parser.add_argument('--verify-cursor', action='store_true',
++                        help='warp the cursor to each computed point and read it back '
++                             '(validates the coordinate chain without clicking)')
++    return parser.parse_args()
++
++
++# Canvas-relative spots that exist in every open-world frame, as fractions of the
++# game content rect: minimap centre, party avatar 2, skill bar centre.
++DEFAULT_SPOTS = (
++    ('小地图中心', 0.06, 0.06),
++    ('队伍 2 号头像', 0.94, 0.30),
++    ('技能条中心', 0.50, 0.96),
++)
++
++
++def verify_cursor(capture, window, transform) -> None:
++    """Warp the cursor to computed points and read them back.
++
++    The click chain is canvas pixel → frame pixel → window point → global point; a
++    wrong hop only shows up as "the bot clicks the wrong thing", so each spot is
++    checked by moving the real cursor there and reading its position back. The
++    original cursor position is restored afterwards.
++    """
++    import Quartz
++
++    content = transform['content_rect']
++    originals = Quartz.CGEventGetLocation(Quartz.CGEventCreate(None))
++    print('\n光标往返校验（移动后读回，不点击）')
++    try:
++        for label, fraction_x, fraction_y in DEFAULT_SPOTS:
++            canvas_x = int(content[0] + content[2] * fraction_x)
++            canvas_y = int(content[1] + content[3] * fraction_y)
++            global_x, global_y = capture.get_abs_cords(canvas_x, canvas_y)
++            Quartz.CGWarpMouseCursorPosition(Quartz.CGPointMake(global_x, global_y))
++            time.sleep(0.25)
++            read_x, read_y = Quartz.CGEventGetLocation(Quartz.CGEventCreate(None))
++            error = max(abs(read_x - global_x), abs(read_y - global_y))
++            inside = (window.x <= global_x <= window.x + window.width
++                      and window.y <= global_y <= window.y + window.height)
++            mark = '✅' if error <= 2 and inside else '❌'
++            print(f'  {mark} {label:12s} 画布({canvas_x:4d},{canvas_y:4d}) → 全局({global_x:6.1f},{global_y:6.1f}) '
++                  f'读回({read_x:6.1f},{read_y:6.1f}) 偏差 {error:.1f}px'
++                  f'{"  落在窗口内" if inside else "  落在窗口外！"}')
++    finally:
++        Quartz.CGWarpMouseCursorPosition(originals)
++        print('  已把光标移回原位')
++
++
++def main() -> int:
++    args = parse_args()
++    from ok import current_canvas_content_rect, og
++    from ok.device.DeviceManager import DeviceManager
++    from ok.util.handler import ExitEvent
++
++    exit_event = ExitEvent()
++    manager = DeviceManager(okww_config.config, exit_event=exit_event)
++    manager.do_refresh(True)
++    manager.do_start(notify=False)
++    capture = manager.capture_method
++    window = manager.hwnd_window
++    if capture is None:
++        print('没有可用的抓帧后端')
++        return 1
++
++    feature_set = og.executor.feature_set if getattr(og, 'executor', None) else None
++    if feature_set is None:
++        # No GUI/headless app here, so build the same feature set the tasks use.
++        from ok.feature.FeatureSet import FeatureSet
++
++        matching = okww_config.config['template_matching']
++        feature_set = FeatureSet(
++            False,
++            matching['coco_feature_json'],
++            default_horizontal_variance=matching['default_horizontal_variance'],
++            default_vertical_variance=matching['default_vertical_variance'],
++            default_threshold=matching['default_threshold'],
++            feature_processor=matching['feature_processor'],
++            hcenter_features=matching['hcenter_features'],
++            vcenter_features=matching['vcenter_features'],
++        )
++    feature_set.content_rect_provider = current_canvas_content_rect
++
++    frames = []
++    for _ in range(8):
++        frame = capture.do_get_frame()
++        if frame is not None:
++            frames.append(frame)
++        time.sleep(0.05)
++    if not frames:
++        print('抓不到帧：确认游戏在前台')
++        return 1
++    canvas = frames[-1]
++    transform = capture.canvas_transform
++    print(f'后端 {type(capture).__name__}')
++    print(f'窗口 {window.window_id} {window.width}x{window.height} point @ ({window.x:.0f},{window.y:.0f})')
++    print(f'画布 {canvas.shape[1]}x{canvas.shape[0]}  模式 {transform["mode"]}')
++    print(f'  crop={transform["crop_x"]},{transform["crop_y"]}  pad={transform["offset_x"]},{transform["offset_y"]}'
++          f'  content_rect={transform["content_rect"]}')
++
++    if feature_set is None:
++        print('没有特征集可测（需要 executor）')
++        return 1
++
++    checked = 0
++    for name, threshold in PROBES:
++        feature_set.ensure_feature(name)
++        box = feature_set.box_dict.get(name)
++        if box is None:
++            print(f'{name}: 无注解，跳过')
++            continue
++        found = feature_set.find_feature(canvas, name, threshold=threshold)
++        if not found:
++            print(f'{name}: 阈值 {threshold} 无匹配（当前画面里没有该元素，属于正常）')
++            continue
++        best = max(found, key=lambda item: float(item.confidence))
++        center_x = int(best.x + best.width / 2)
++        center_y = int(best.y + best.height / 2)
++        global_x, global_y = capture.get_abs_cords(center_x, center_y)
++        raw_x = center_x - transform['offset_x'] + transform['crop_x']
++        raw_y = center_y - transform['offset_y'] + transform['crop_y']
++        point_x = window.x + raw_x * window.width / max(1, transform['raw_size'][0])
++        point_y = window.y + raw_y * window.height / max(1, transform['raw_size'][1])
++        inside = (window.x <= global_x <= window.x + window.width
++                  and window.y <= global_y <= window.y + window.height)
++        print(f'\n{name}: 置信度 {float(best.confidence):.3f}（阈值 {threshold}）')
++        print(f'  画布坐标   ({center_x}, {center_y})  盒 {int(best.width)}x{int(best.height)}')
++        print(f'  帧内像素   ({raw_x}, {raw_y})  ← 减去补边/加上标题栏裁切')
++        print(f'  窗口 point ({point_x:.0f}, {point_y:.0f})  ← 按窗口/帧比例换算')
++        print(f'  全局 point ({global_x:.0f}, {global_y:.0f})  {"✅ 落在窗口内" if inside else "❌ 落到窗口外"}')
++        checked += 1
++        if args.click:
++            from ok.platform.macos.helper import MacOSHelper
++
++            helper = MacOSHelper()
++            window.bring_to_front()
++            time.sleep(0.4)
++            helper.run('mouse', 'click', global_x, global_y, 'left', 30, timeout=5)
++            print('  已点击该位置；如果这是一个按钮，游戏里应该出现了对应界面')
++            break
++
++    if args.verify_cursor:
++        verify_cursor(capture, window, transform)
++
++    if checked == 0:
++        print('\n当前画面里没有被匹配到的探测点（走两步或换个场景再试）')
++    manager.close()
++    window.stop()
++    exit_event.set()
++    return 0
++
++
++if __name__ == '__main__':
++    raise SystemExit(main())
+diff --git a/scripts/macos_doctor.py b/scripts/macos_doctor.py
+index ad47d6d..a87ac97 100644
+--- a/scripts/macos_doctor.py
++++ b/scripts/macos_doctor.py
+@@ -473,35 +473,86 @@ def detect_letterbox(frame) -> dict:
+ 
+ 
+ # ------------------------------------------------------------------------- input
+-def check_input(helper, window, permissions: dict, enabled: bool) -> None:
++def frame_signature(frame) -> int:
++    import zlib
++
++    y_step = max(1, frame.shape[0] // 36)
++    x_step = max(1, frame.shape[1] // 64)
++    return zlib.crc32(frame[::y_step, ::x_step].tobytes())
++
++
++def measure_scene_change(capture, action, *, settle: float = 1.2) -> tuple[bool, int, int]:
++    """Send one input and report whether the captured scene actually changed.
++
++    This turns the D1 gate ("does the game accept synthetic input?") into a
++    measurement instead of asking the user to watch the screen: frames taken right
++    before the action are compared with frames taken after it.
++    """
++    baseline = set()
++    for _ in range(6):
++        frame = capture.do_get_frame()
++        if frame is not None:
++            baseline.add(frame_signature(frame))
++        time.sleep(0.05)
++    action()
++    time.sleep(settle)
++    after = set()
++    for _ in range(6):
++        frame = capture.do_get_frame()
++        if frame is not None:
++            after.add(frame_signature(frame))
++        time.sleep(0.05)
++    changed = len(after - baseline)
++    return changed >= 2, len(baseline), changed
++
++
++def check_input(helper, window, permissions: dict, enabled: bool, macos_config: dict | None = None) -> None:
+     print('\n== 输入链路 ==')
+-    if not permissions.get('accessibility'):
+-        record(SKIP, '跳过输入测试：辅助功能未授权')
+-        return
+     if not window or not window.exists:
+         record(SKIP, '跳过输入测试：没有游戏窗口')
+         return
++    if not permissions.get('accessibility'):
++        record(FAIL, '辅助功能（合成键鼠）未授权 —— 无法发送任何按键/点击',
++               '这是刷声骸唯一的硬性阻塞项：系统设置 → 隐私与安全性 → 辅助功能 → 勾选本应用，'
++               '然后 Cmd+Q 完整退出终端再重跑')
++        return
+     if not enabled:
+         record(SKIP, '跳过输入测试：未加 --input（默认不动你的游戏）',
+                '确认游戏在前台后运行： scripts/macos_doctor.py --input')
+         return
+-    foreground = window.is_foreground()
+-    if not foreground:
+-        helper.run('activate', window.pid, check=False)
++    if not window.is_foreground():
++        window.bring_to_front()
+         time.sleep(0.6)
+-    print('    发送: esc / f2 按键，屏幕中心 1 次左键与 1 次中键，滚轮 1 格')
+-    helper.run('key', 'press', 'esc', 20, timeout=5)
+-    time.sleep(0.4)
+-    helper.run('key', 'press', 'f2', 20, timeout=5)
+-    time.sleep(0.4)
+-    center_x, center_y = window.x + window.width / 2, window.y + window.height / 2
+-    helper.run('mouse', 'click', center_x, center_y, 'left', 20, timeout=5)
+-    time.sleep(0.3)
+-    helper.run('mouse', 'click', center_x, center_y, 'middle', 20, timeout=5)
+-    time.sleep(0.3)
+-    helper.run('mouse', 'scroll', center_x, center_y, -3, timeout=5)
+-    record(OK, '输入事件已发出',
+-           '请确认游戏里真的出现了反应（打开背包/地图、镜头回正、地图缩放）。没反应就是游戏忽略了合成事件。')
++    if not window.is_foreground():
++        record(FAIL, '游戏不在前台，无法可靠测试输入', '点击一下游戏窗口后重试')
++        return
++
++    backend, capture = build_capture(window, macos_config or (config.config.get('macos') or {}))
++    try:
++        print('    先采一帧基线，然后按 F2（打开图鉴/菜单），比较前后画面是否变化')
++        changed, before_count, changed_count = measure_scene_change(
++            capture, lambda: helper.run('key', 'press', 'f2', 20, timeout=5))
++        print(f'    按 F2 后：基线 {before_count} 个画面签名，其中 {changed_count} 个是新画面')
++        if changed:
++            record(OK, '游戏响应了合成按键（画面发生变化）',
++                   '输入链路可用，可以开始跑任务了')
++        else:
++            record(FAIL, '按键发出后画面没有变化 —— 游戏可能忽略了合成事件',
++                   '按顺序试：① 确认游戏在前台；② 在游戏里把按键设置改回默认；'
++                   '③ 用「窗口化」而不是全屏；④ 仍不行则说明该客户端过滤合成输入，需要换方案')
++            return
++
++        print('    再测一次鼠标：按住右键转视角所需的移动+点击链路')
++        center_x, center_y = window.x + window.width / 2, window.y + window.height / 2
++        changed, _, changed_count = measure_scene_change(
++            capture, lambda: helper.run('mouse', 'click', center_x, center_y, 'middle', 20, timeout=5))
++        if changed:
++            record(OK, f'游戏响应了合成鼠标（{changed_count} 个新画面）')
++        else:
++            record(WARN, '中键点击后画面无变化',
++                   'ok-ww 用中键回正视角；若确实无反应，自动战斗可能无法锁视角')
++    finally:
++        capture.close()
+ 
+ 
+ # -------------------------------------------------------------------------- perf
+@@ -600,7 +651,7 @@ def main() -> int:
+         window, _ = check_window(helper, macos_config)
+         if window and window.exists:
+             check_capture(window, macos_config, args.seconds, args.snapshot)
+-        check_input(helper, window, permissions, args.input)
++        check_input(helper, window, permissions, args.input, macos_config)
+         if window:
+             window.stop()
+     else:
+-- 
+2.56.1
+

@@ -1,0 +1,41 @@
+From 64b43c5acd470485d24125b00360f0cfb8b9bf18 Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Sun, 4 Oct 2026 23:13:05 +0800
+Subject: [PATCH 36/48] fix(macos): wait for the drop to land before judging
+ the ground
+
+Round one of the verification run was only recovered by the prompt reader, while the
+YOLO model still saw nothing - the drop lands shortly after the kill. The sweep now
+waits 2.5s first, samples the ground twice, and gives an undetected drop eight seconds
+instead of five, so a late-appearing echo is still collected without turning the round
+into a long wander.
+---
+ src/task/BaseWWTask.py | 8 ++++++--
+ 1 file changed, 6 insertions(+), 2 deletions(-)
+
+diff --git a/src/task/BaseWWTask.py b/src/task/BaseWWTask.py
+index 3fc26e6..1b35355 100644
+--- a/src/task/BaseWWTask.py
++++ b/src/task/BaseWWTask.py
+@@ -716,12 +716,16 @@ class BaseWWTask(BaseTask):
+         # empty arena wastes the round (measured: 25s of circling after the drop had
+         # already been absorbed), but skipping it entirely loses a drop the YOLO model
+         # failed to see (measured: one of three level-80 bosses went uncollected).
++        # Give the drop a moment to appear before judging the ground: measured, the
++        # first round was recovered by the prompt reader while the model saw nothing
++        # yet, which means the drop lands after the kill rather than with it.
++        self.sleep(2.5)
+         detected = False
+         try:
+-            detected = bool(self.find_echos())
++            detected = bool(self.find_echos()) or bool(self.find_echos())
+         except Exception as error:  # noqa: BLE001 - detection must not block the loop
+             logger.debug(f'echo detection failed: {error}')
+-        seconds = seconds if detected else min(seconds, 5.0)
++        seconds = seconds if detected else min(seconds, 8.0)
+         logger.info(f'pickup sweep budget {seconds:.0f}s '
+                     f'({"echo detected on the ground" if detected else "nothing detected, quick verify"})')
+         directions = ['w', 'a', 's', 'd']
+-- 
+2.56.1
+

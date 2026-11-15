@@ -1,0 +1,76 @@
+From 800a37be8f1d39e6efd9ea44bb0c36b950ca1af6 Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Sun, 4 Oct 2026 23:39:36 +0800
+Subject: [PATCH 42/48] fix(macos): keep the pacing switch usable from any host
+
+The switch was read through a helper the extracted-method tests do not load; reading the
+config inline keeps the pickup and heal paths testable (39 tests pass).
+---
+ src/task/BaseWWTask.py | 16 ++++++++++++----
+ 1 file changed, 12 insertions(+), 4 deletions(-)
+
+diff --git a/src/task/BaseWWTask.py b/src/task/BaseWWTask.py
+index c2d6704..9ad25f3 100644
+--- a/src/task/BaseWWTask.py
++++ b/src/task/BaseWWTask.py
+@@ -709,6 +709,10 @@ class BaseWWTask(BaseTask):
+         """
+         if sys.platform != 'darwin':
+             return False
++        try:
++            fast = bool(self.config.get('Faster Pacing (macOS)', True))
++        except Exception:  # noqa: BLE001 - no config loaded: keep the fast default
++            fast = True
+         if self.pick_echo():
+             logger.info('echo collected right away')
+             return True
+@@ -717,7 +721,7 @@ class BaseWWTask(BaseTask):
+         # and the earlier eight second window had already moved on - an echo was lost
+         # with the bot standing right next to it. So wait for it in place first, pressing
+         # F the moment a prompt appears, and only walk once something is really there.
+-        landing_deadline = time.time() + (20.0 if self.fast_pacing() else seconds)
++        landing_deadline = time.time() + (20.0 if fast else seconds)
+         detected = False
+         while time.time() < landing_deadline:
+             if self.pick_echo():
+@@ -730,7 +734,7 @@ class BaseWWTask(BaseTask):
+                     break
+             except Exception as error:  # noqa: BLE001 - detection must not block pickup
+                 logger.debug(f'echo detection failed: {error}')
+-            self.sleep(0.3 if self.fast_pacing() else 0.5)
++            self.sleep(0.3 if fast else 0.5)
+         if not detected:
+             # One last read: the prompt can be there without the model seeing the drop.
+             if self.pick_echo():
+@@ -768,7 +772,7 @@ class BaseWWTask(BaseTask):
+         """
+         try:
+             return bool(self.config.get('Faster Pacing (macOS)', True))
+-        except Exception:  # noqa: BLE001
++        except Exception:  # noqa: BLE001 - no config loaded yet
+             return True
+ 
+     def leave_instance(self, timeout=40.0):
+@@ -820,6 +824,10 @@ class BaseWWTask(BaseTask):
+         """Stand at the beacon until the team is full again (macOS recovery step)."""
+         if sys.platform != 'darwin':
+             return False
++        try:
++            fast = bool(self.config.get('Faster Pacing (macOS)', True))
++        except Exception:  # noqa: BLE001 - no config loaded: keep the fast default
++            fast = True
+         deadline = time.time() + timeout
+         best = None
+         while time.time() < deadline:
+@@ -829,7 +837,7 @@ class BaseWWTask(BaseTask):
+                 logger.info(f'healing at the beacon: HP {percent * 100:.0f}%')
+                 if percent >= target:
+                     return True
+-            self.sleep(0.8 if self.fast_pacing() else 1.5)
++            self.sleep(0.8 if fast else 1.5)
+         logger.info(f'healing wait finished (best read {best and round(best * 100)}%)')
+         return False
+ 
+-- 
+2.56.1
+

@@ -1,0 +1,200 @@
+From 7c9bbb860d9e1343f31b7499c78456b615a104f8 Mon Sep 17 00:00:00 2001
+From: macOS port <port@local>
+Date: Sun, 4 Oct 2026 20:56:36 +0800
+Subject: [PATCH 19/48] fix(macos): make 4C navigation deterministic
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Three real bugs, all found by running the loop:
+
+* a cleared instance has no guidebook: F2 does nothing inside it, so the driver must
+  leave first (and leaving a cleared arena goes through esc -> 确认离开)
+* the dialog helper matched the label 确认 inside the dialog *title* 确认离开 and
+  clicked the title, which does nothing - dialog buttons now match exactly
+* a single in-world frame was not enough to conclude the loading screen was over, and
+  the key that opens a menu can be swallowed while the previous screen animates, so
+  the driver now needs two consecutive world frames and re-presses the opening key
+---
+ scripts/macos_ui.py | 95 ++++++++++++++++++++++++++++++++++-----------
+ 1 file changed, 72 insertions(+), 23 deletions(-)
+
+diff --git a/scripts/macos_ui.py b/scripts/macos_ui.py
+index 16de9ef..41fd5f7 100644
+--- a/scripts/macos_ui.py
++++ b/scripts/macos_ui.py
+@@ -101,9 +101,13 @@ class Driver:
+     def texts(self, frame=None):
+         return ocr_items(self.library, frame if frame is not None else self.frame())
+ 
+-    def find(self, needle, frame=None, min_score=0.5):
++    def find(self, needle, frame=None, min_score=0.5, exact=False):
++        """Find a text. ``exact`` matters for dialog buttons: the label 「确认」 also
++        appears inside the dialog *title* 「确认离开」, and clicking the title does
++        nothing while the loop then retries forever."""
+         matches = [item for item in self.texts(frame)
+-                   if needle in item[0] and item[1] >= min_score]
++                   if (item[0].strip() == needle if exact else needle in item[0])
++                   and item[1] >= min_score]
+         if not matches:
+             return None
+         matches.sort(key=lambda item: -item[1])
+@@ -115,11 +119,11 @@ class Driver:
+         self.helper.run('key', 'press', key, 25, timeout=5)
+         time.sleep(wait)
+ 
+-    def click(self, needle, wait=1.5, frame=None, attempts=3):
++    def click(self, needle, wait=1.5, frame=None, attempts=3, exact=False):
+         """Find and click a text, retrying because menus need a moment to render."""
+         match = None
+         for attempt in range(max(1, attempts)):
+-            match = self.find(needle, frame=frame if attempt == 0 else None)
++            match = self.find(needle, frame=frame if attempt == 0 else None, exact=exact)
+             if match is not None:
+                 break
+             time.sleep(1.2)
+@@ -138,20 +142,33 @@ class Driver:
+         if success_check():
+             print(f'  {label}：已经在目标场景里，跳过')
+             return True
+-        # Leaving an arena pops a confirmation dialog that would otherwise swallow the
+-        # menu key and make every later click fail.
+         if leave_first:
+-            self.clear_blocking_dialog(prefer_leave=True)
++            # The guidebook does not open inside an instance, and a pending dialog
++            # would swallow the menu key too.
++            self.leave_current_instance()
++        last_key = None
+         for index, (step_label, key, text, wait) in enumerate(steps):
+             print(f'  {step_label}…')
+             if key:
++                # Inside a cleared instance the menu key opens a 「确认离开」 dialog
++                # instead of the book, so clear dialogs on both sides of the press.
++                self.clear_blocking_dialog(prefer_leave=True)
+                 self.press(key, wait=wait)
++                self.clear_blocking_dialog(prefer_leave=True)
++                last_key = key
+             if text and not self.click(text, wait=wait):
+-                # A menu key can be swallowed while the previous screen is still
+-                # animating; re-press once before giving up.
+-                if key:
+-                    self.press(key, wait=wait)
+-                if not self.click(text, wait=wait):
++                # Menus need a moment, and the key that opens them can be swallowed
++                # while the previous screen animates - re-press the *opening* key
++                # (the later steps have no key of their own) and look again.
++                if last_key:
++                    for _ in range(2):
++                        self.press(last_key, wait=wait)
++                        if self.click(text, wait=wait):
++                            break
++                    else:
++                        print(f'    找不到「{text}」')
++                        return False
++                else:
+                     print(f'    找不到「{text}」')
+                     return False
+             if index == 0 and key:
+@@ -176,7 +193,7 @@ class Driver:
+             if hit is None:
+                 return handled
+             print(f'    检测到死亡/结算界面「{hit}」，点它继续')
+-            for candidate in ('返回主城', '返回村庄', '复活', '原地复活', '放弃挑战', '重新挑战'):
++            for candidate in ('返回主城', '返回村庄', '复活', '原地复活', '放弃挑战'):
+                 if any(candidate in text for text in texts) and self.click(candidate, wait=3.0):
+                     handled = True
+                     break
+@@ -192,10 +209,10 @@ class Driver:
+             if not self.blocking_dialog():
+                 return cleared
+             print(f'    检测到模态弹窗，{"确认离开" if prefer_leave else "尝试关闭"}…')
+-            if prefer_leave and self.click('确认', wait=3.0):
++            if prefer_leave and self.click('确认', wait=3.0, exact=True):
+                 cleared = True
+                 continue
+-            if self.click('取消', wait=2.0):
++            if self.click('取消', wait=2.0, exact=True):
+                 cleared = True
+                 continue
+             self.press('esc', wait=2.0)
+@@ -214,16 +231,26 @@ class Driver:
+         return any(_re.search(r'\d+/\d+', text) or 'Lv.' in text for text in texts)
+ 
+     def wait_for_world(self, timeout=45.0) -> bool:
++        """Wait for the open world: two consecutive in-world frames, no instance UI.
++
++        One frame is not enough - loading screens paint text that can look like a HUD
++        readout, and acting on that early makes every later key press disappear.
++        """
+         deadline = time.time() + timeout
++        confirmations = 0
+         while time.time() < deadline:
+             if self.blocking_dialog():
+                 self.clear_blocking_dialog(prefer_leave=True)
++                confirmations = 0
+                 continue
+             texts = [text for text, score, _ in self.texts() if score >= 0.5]
+-            if any('击败敌人' in text for text in texts):
++            if any(keyword in text for keyword in ('击败敌人', '领取奖励', '挑战失败', '清理无音区')
++                   for text in texts):
++                confirmations = 0
+                 time.sleep(1.5)
+                 continue
+-            if self.in_world(texts):
++            confirmations = confirmations + 1 if self.in_world(texts) else 0
++            if confirmations >= 2:
+                 return True
+             time.sleep(1.5)
+         return False
+@@ -243,6 +270,17 @@ class Driver:
+     def in_tacet_field(self):
+         return self.find(TACET_FIELD_HINT) is not None
+ 
++    def in_instance(self):
++        """True inside a domain / boss arena, cleared or not.
++
++        The guidebook cannot be opened inside an instance ("F2 does nothing"), so the
++        instance has to be left before any book navigation - and a cleared arena shows
++        领取奖励 instead of 击败敌人, which is why this looks at both.
++        """
++        texts = [text for text, score, _ in self.texts() if score >= 0.5]
++        return any(keyword in text for keyword in
++                   ('击败敌人', '领取奖励', '挑战失败', '清理无音区') for text in texts)
++
+     def in_boss_arena(self):
+         """True once the boss arena is showing (it carries a 「击败敌人」 objective)."""
+         texts = [text for text, score, _ in self.texts() if score >= 0.5]
+@@ -257,13 +295,24 @@ class Driver:
+         return self.run_steps(BOSS_CHALLENGE_STEPS, self.in_boss_arena, '世界 boss')
+ 
+     def leave_current_instance(self):
+-        """Leave a boss arena / tacet field, answering the confirmation dialog."""
+-        if not (self.in_boss_arena() or self.in_tacet_field()):
++        """Leave a boss arena / tacet field, however it has to be done.
++
++        A cleared arena may offer no visible leave button at all, in which case the
++        instance menu (esc) is where 退出副本 lives - and that in turn asks for
++        confirmation.
++        """
++        if not self.in_instance():
+             return True
+-        for text in ('退出副本', '返回大世界', '退出秘境'):
+-            if self.click(text, wait=2.5):
+-                break
+-        self.clear_blocking_dialog(prefer_leave=True)
++        for _ in range(3):
++            for text in ('退出副本', '返回大世界', '退出秘境', '离开秘境'):
++                if self.click(text, wait=2.5):
++                    self.clear_blocking_dialog(prefer_leave=True)
++            if self.blocking_dialog():
++                self.clear_blocking_dialog(prefer_leave=True)
++            if self.wait_for_world(timeout=8.0):
++                return True
++            self.press('esc', wait=2.0)
++            self.clear_blocking_dialog(prefer_leave=True)
+         return self.wait_for_world(timeout=40.0)
+ 
+     def list_texts(self):
+-- 
+2.56.1
+
