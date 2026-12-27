@@ -4,7 +4,7 @@
 #
 #    pip-compile --pip-args='--index-url https://pypi.org/simple --timeout 60 --retries 10' pyproject.toml
 #
-certifi==2026.7.22
+certifi==2026.11.20
     # via requests
 charset-normalizer==3.5.1
     # via requests
@@ -35,7 +35,7 @@ openvino==2026.3.0
     # via ok-ww (pyproject.toml)
 openvino-telemetry==2025.2.0
     # via openvino
-pillow==12.3.0
+pillow==13.0.0
     # via onnxocr-ppocrv5
 psutil==7.2.2
     # via
@@ -85,5 +85,5 @@ six==1.17.0
     # via pynput
 typing-extensions==4.16.0
     # via ok-script
-urllib3==2.7.0
+urllib3==2.8.1
     # via requests
